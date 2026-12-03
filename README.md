@@ -230,6 +230,9 @@ carveout 不够时运行时会在 alloc 处直接**段错误**：
 sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # ≤3B；Qwen3.5-4B 和 7B 用 bpu_first
 ```
 
+拿不准放不放得下，就运行 `bllm-bpu-mem <模型目录>`：它实测现在空闲的 BPU 内存，再拿模型的每张图
+去比（见 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
+
 性能模式不跨重启保持，每次开机设一遍（见 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
 
 ### 2. 拿一个模型（一分钟）

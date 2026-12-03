@@ -48,8 +48,9 @@ if(BLLM_HAVE_NATIVE)
     install(DIRECTORY bllm/ DESTINATION "${_bllm_sp}/bllm"
             FILES_MATCHING PATTERN "*.py" PATTERN "*.pyi"
             PATTERN "__pycache__" EXCLUDE)
-    # The model-dir tool on PATH: `bllm.make_model_dir` ships inside the package above,
-    # so an installed-from-conda user can assemble a model.json without cloning the repo.
-    install(PROGRAMS bllm-make-model-dir DESTINATION bin)
+    # The tools on PATH: their modules (`bllm.make_model_dir`, `bllm.bpu_mem`) ship inside
+    # the package above, so an installed-from-conda user can assemble a model.json and check
+    # whether a model fits the board's BPU memory without cloning the repo.
+    install(PROGRAMS bllm-make-model-dir bllm-bpu-mem DESTINATION bin)
   endif()
 endif()

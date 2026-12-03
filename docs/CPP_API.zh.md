@@ -49,6 +49,19 @@ const bllm::RuntimeInfo r = bllm::runtimeInfo();
 // r.dnn_library —— libdnn 是从哪个文件解析来的，通常位于 /usr/hobot/lib 下
 ```
 
+以及现在还有多少空闲的 BPU 内存。一张图的权重是一次性整块分配的，所以最大空闲块决定了单个
+`.hbm` 最大能多大，总量决定了一个模型的所有图加起来能不能放下：
+
+```cpp
+const bllm::BpuMemory m = bllm::probeBpuMemory();   // probeBpuMemory(false)：只测最大块
+// 单位字节：m.largest_cached、m.total_cached（权重和 BLLM 自己的缓冲都是 cached 分配）、
+// m.largest_uncached、m.total_uncached、m.granularity
+```
+
+这些数字是实际分配出来的，所以探针会短暂占用最多全部的空闲 BPU 内存（S100P 上光是最大块就
+几乎是全部）：别的进程恰好在那一刻加载模型就可能分配失败。传 `false` 不测总量。耗时 0.3 秒
+（S600，7 GiB ION）到 3 秒（S100P，15 GiB）。
+
 ## 约定
 
 - **命名空间** `bllm`；头文件后缀 `.h`，按功能分文件，没有总头文件。

@@ -1,0 +1,30 @@
+#!/usr/bin/env python
+"""Console entry point for `bllm.bpu_mem`.
+
+Installed to $PREFIX/bin so `conda install bllm` puts the BPU memory check on PATH: whether
+a model fits on a board is worth knowing before downloading it.
+"""
+
+import os
+import sys
+
+# Importing bllm loads the hobot runtime, which prints its log levels on fds 1/2 before any
+# output of ours. Keep them off the report; an import error is still raised (and printed)
+# once the fds are back. The runtime prints with C stdio, which buffers into a pipe until
+# exit, so that buffer is flushed into /dev/null before fd 1 comes back.
+sys.stdout.flush()
+_saved = os.dup(1), os.dup(2)
+_null = os.open(os.devnull, os.O_WRONLY)
+os.dup2(_null, 1)
+os.dup2(_null, 2)
+try:
+    from bllm.bpu_mem import _flush_c_stdio, main
+    _flush_c_stdio()
+finally:
+    os.dup2(_saved[0], 1)
+    os.dup2(_saved[1], 2)
+    for _fd in (*_saved, _null):
+        os.close(_fd)
+
+if __name__ == "__main__":
+    sys.exit(main())

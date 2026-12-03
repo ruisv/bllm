@@ -46,6 +46,26 @@ NB_MODULE(_bllm_native, m) {
       "The hobot runtime this process loaded: dnn_version, ucp_version, soc_name, and "
       "dnn_library (the file libdnn was resolved from; normally under /usr/hobot/lib).");
 
+  m.def(
+      "bpu_memory",
+      [](bool total) {
+        bllm::BpuMemory r;
+        {
+          nb::gil_scoped_release release;
+          r = bllm::probeBpuMemory(total);
+        }
+        nb::dict d;
+        d["largest_cached"] = r.largest_cached;
+        d["largest_uncached"] = r.largest_uncached;
+        d["total_cached"] = r.total_cached;
+        d["total_uncached"] = r.total_uncached;
+        d["granularity"] = r.granularity;
+        return d;
+      },
+      nb::arg("total") = true,
+      "Free BPU memory right now, in bytes, found by allocating it: the largest single "
+      "cached/uncached block and (with total=True) the totals. See bllm::probeBpuMemory.");
+
   m.def("read_hbm_desc", &bllm::readHbmDesc, "path"_a, "index"_a = 0,
         "The description JSON embedded in an .hbm (\"\" if it has none). Official LLM 2.0 "
         "language graphs carry their HF configs + tokenizer here. Loads the file, ~1 s.");

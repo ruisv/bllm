@@ -255,6 +255,9 @@ rather than process RSS, and the runtime **segfaults** on alloc if the carveout 
 sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # <=3B; bpu_first for Qwen3.5-4B and 7B
 ```
 
+Not sure a model fits? `bllm-bpu-mem <model dir>` measures the free BPU memory and checks each
+of the model's graphs against it (see [`docs/MODELS.en.md`](docs/MODELS.en.md)).
+
 Performance mode does not survive a reboot; set it once per boot (see
 [`docs/MODELS.en.md`](docs/MODELS.en.md)).
 

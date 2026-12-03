@@ -54,6 +54,20 @@ const bllm::RuntimeInfo r = bllm::runtimeInfo();
 // r.dnn_library — the file libdnn was resolved from, normally under /usr/hobot/lib
 ```
 
+And how much BPU memory is free right now. A graph's weights load as one allocation, so the
+largest free block caps any one `.hbm`, and the total caps all of a model's graphs together:
+
+```cpp
+const bllm::BpuMemory m = bllm::probeBpuMemory();   // probeBpuMemory(false): largest blocks only
+// bytes: m.largest_cached, m.total_cached (weights and BLLM's buffers are cached allocations),
+// m.largest_uncached, m.total_uncached, m.granularity
+```
+
+The numbers are found by allocating, so the probe briefly takes up to all the free BPU memory
+(on an S100P even the largest block is nearly all of it): a model another process loads at that
+moment can fail to allocate. `false` skips the totals. 0.3 s (S600, 7 GiB of ION) to 3 s
+(S100P, 15 GiB).
+
 ## Conventions
 
 - **Namespace** `bllm`; headers are `.h`, split by area, with no umbrella header.

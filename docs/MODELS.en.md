@@ -23,6 +23,29 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # <=3B; bpu_first
 `balanced` reserves ~7.5 GiB, so a 24 GB board reports ~15.5 GiB to the OS — that is expected.
 Reclaim it by switching the carveout back and rebooting.
 
+**Whether a model fits: `bllm-bpu-mem`.** The BPU can use only these ION regions, however much
+system memory is free, and a graph's weights load as one allocation, so two numbers matter: the
+largest free block (no `.hbm` can be bigger) and the free total (all graphs together cannot be
+more). Both depend on how ION is split into blocks and what other processes hold, so the tool
+measures them by allocating rather than reading the device tree:
+
+```text
+$ bllm-bpu-mem
+BPU memory on D-Robotics RDK S600 MCB V0p2 (UCP 3.13.6)
+  ION regions    ion_carveout 2.00 GiB   ion_cma 1.00 GiB   ion_reserved 2.00 GiB   ion_sram 0.02 GiB   ion_uncache 2.00 GiB   (sum 7.02 GiB)
+  largest block  cached 1.98 GiB   uncached 1.83 GiB
+  total free     cached 4.95 GiB   uncached 1.83 GiB
+```
+
+This S600's ION regions have their `cpu_first` sizes, and on the S600 one block cannot span
+two regions: no block reaches 2 GiB, so Qwen3.5-4B (a ~4 GiB decoder) loads neither as text nor
+as image+text. On an S100P one block can span them — in `bpu_first` (3 × 5 GiB) the largest
+block is the whole 14.5 GiB that is free. Given a model directory, `bllm-bpu-mem <model dir>`
+lists each graph's size and gives a verdict (fits / tight / does not fit, the last with exit
+code 1) and the reasons. The probe briefly takes up to all the free BPU memory, so a model
+another process loads at that moment can fail to allocate; it takes 0.3 s (the S600 above) to
+3 s (an S100P with 15 GiB). `--quick` skips the totals; `--json` prints JSON.
+
 Performance mode does **not** survive a reboot; set it once per boot:
 
 ```bash

@@ -50,6 +50,27 @@ alone. Include it in bug reports. Raises `RuntimeError` on a dev host with no ex
 '/usr/hobot/lib/libdnn.so'
 ```
 
+### `bllm.bpu_memory(total=True) -> dict[str, int]`
+
+BPU memory that is free right now, in bytes, found by allocating it. A graph's weights load as
+one allocation, so `largest_cached` — the largest single block — caps any one `.hbm`, however
+much is free in total; `total_cached` caps all of a model's graphs together. Weights and
+BLLM's buffers are cached allocations; `largest_uncached` / `total_uncached` are the uncached
+side, which the S600 keeps in a separate region. `granularity` is the resolution (16 MiB).
+
+The probe briefly takes up to all the free BPU memory — on an S100P one block can span the ION
+regions, so even the largest block is nearly all of it — so a model another process loads at
+that moment can fail to allocate. `total=False` skips the totals (they read `0`). It takes
+0.3 s with 7 GiB of ION (S600) to 3 s with 15 GiB (S100P). The command-line
+`bllm-bpu-mem [model dir]` wraps it and says whether a model fits (see
+[`MODELS.en.md`](MODELS.en.md)).
+
+```python
+>>> bllm.bpu_memory()      # an S600 with the ION regions in their cpu_first sizes
+{'largest_cached': 2130706432, 'largest_uncached': 1962934272,
+ 'total_cached': 5318377472, 'total_uncached': 1962934272, 'granularity': 16777216}
+```
+
 ### `bllm.load_video(path, fps=2.0, size=448, max_frames=10, with_audio=True, ffmpeg="ffmpeg") -> dict`
 
 Sample a video file into the dict `NativeVlmSession.chat(videos=...)` expects (shells out to

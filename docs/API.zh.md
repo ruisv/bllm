@@ -45,6 +45,25 @@ llm = bllm.load("Qwen2.5_1.5B.hbm", tokenizer_dir="Qwen2.5_1.5B_config/")
 '/usr/hobot/lib/libdnn.so'
 ```
 
+### `bllm.bpu_memory(total=True) -> dict[str, int]`
+
+现在空闲的 BPU 内存，单位字节，靠实际分配测出来。一张图的权重是一次性整块分配的，所以
+`largest_cached`（最大的单块）决定了单个 `.hbm` 最大能多大，总量再多也没用；`total_cached`
+决定了一个模型的所有图加起来能不能放下。权重和 BLLM 自己的缓冲都是 cached 分配；
+`largest_uncached` / `total_uncached` 是 uncached 那边，S600 把它放在单独的一块区域里。
+`granularity` 是精度（16 MiB）。
+
+探针会短暂占用最多全部的空闲 BPU 内存（S100P 上一块就能跨越几块 ION 区域，所以光是最大块就
+几乎是全部），别的进程恰好在那一刻加载模型就可能分配失败。`total=False` 不测总量（总量为 `0`）。
+耗时从 0.3 秒（7 GiB ION 的 S600）到 3 秒（15 GiB 的 S100P）。命令行工具
+`bllm-bpu-mem [模型目录]` 包装了它，并直接告诉你模型放不放得下（见 [`MODELS.zh.md`](MODELS.zh.md)）。
+
+```python
+>>> bllm.bpu_memory()      # 一块 ION 区域为 cpu_first 大小的 S600
+{'largest_cached': 2130706432, 'largest_uncached': 1962934272,
+ 'total_cached': 5318377472, 'total_uncached': 1962934272, 'granularity': 16777216}
+```
+
 ### `bllm.load_video(path, fps=2.0, size=448, max_frames=10, with_audio=True, ffmpeg="ffmpeg") -> dict`
 
 把视频文件采样成 `NativeVlmSession.chat(videos=...)` 所需的字典（内部调用 ffmpeg 抽帧+抽音）。

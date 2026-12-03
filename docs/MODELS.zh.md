@@ -22,6 +22,26 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # ≤3B；Qwen3.5
 `balanced` 会保留约 7.5 GiB，所以 24 GB 的板子对 OS 只显示约 15.5 GiB —— 这是正常的。
 把 carveout 切回去再重启即可回收。
 
+**放不放得下，用 `bllm-bpu-mem` 量。** BPU 只能用这几块 ION 区域，系统内存剩得再多也用不上；
+而一张图的权重是一次性整块分配的，所以要看两个数：最大的空闲块（任何一个 `.hbm` 都不能比它大）
+和空闲总量（所有图加起来不能比它多）。这两个数取决于 ION 怎么切块、别的进程占着多少，所以工具
+靠实际分配去测，不看设备树：
+
+```text
+$ bllm-bpu-mem
+BPU memory on D-Robotics RDK S600 MCB V0p2 (UCP 3.13.6)
+  ION regions    ion_carveout 2.00 GiB   ion_cma 1.00 GiB   ion_reserved 2.00 GiB   ion_sram 0.02 GiB   ion_uncache 2.00 GiB   (sum 7.02 GiB)
+  largest block  cached 1.98 GiB   uncached 1.83 GiB
+  total free     cached 4.95 GiB   uncached 1.83 GiB
+```
+
+这块 S600 的 ION 是 `cpu_first` 的大小，而 S600 上一块不能跨两块区域：没有一块到 2 GiB，
+所以 Qwen3.5-4B（decoder 约 4 GiB）文本、图文都加载不了。S100P 上一块可以跨区域 ——
+`bpu_first`（3 × 5 GiB）下最大块就是空闲的全部 14.5 GiB。加上模型目录 `bllm-bpu-mem <模型目录>`，
+会逐张列出图的大小，给出结论（放得下 / 偏紧 / 放不下，最后一种退出码为 1）和原因。探针会短暂
+占用最多全部的空闲 BPU 内存，别的进程恰好在那一刻加载模型可能失败；耗时从 0.3 秒（上面这块
+S600）到 3 秒（15 GiB 的 S100P）。`--quick` 不测总量，`--json` 输出 JSON。
+
 性能模式**不跨重启保持**，每次开机后设一遍：
 
 ```bash

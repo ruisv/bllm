@@ -8,6 +8,17 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`bllm-bpu-mem`: how much BPU memory is free, and whether a model fits.** The BPU can use
+  only the ION regions the device tree reserves, and each graph's weights load as one
+  allocation, so a model needs its largest `.hbm` to fit the largest free block and all its
+  graphs to fit the free total. The tool measures both by allocating (0.3–3 s, everything
+  freed again), prints the ION regions next to them, and given a model directory
+  lists its graphs and says fits / tight / does not fit (exit code 1), with what to do about
+  it. On an S600 whose ION regions have their `cpu_first` sizes it finds no block over
+  1.98 GiB, so Qwen3.5-4B cannot load there in any form. `--quick` measures only the largest
+  blocks; `--json` prints JSON. Also `bllm.bpu_memory()` and C++ `bllm::probeBpuMemory()`.
+
 ## [0.10.1] — 2026-11-27
 
 Speech: a sentence the model skipped no longer comes back empty; silence still does.
