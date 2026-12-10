@@ -172,7 +172,7 @@ BLLM 的算力同样来自 D-Robotics 官方 BPU 运行时（`hbDNN` / `hbUCP`�
 | 形态 | 闭源运行时库 + 示例程序 | 开源框架，直接跑在通用 hbDNN / hbUCP 上，**无需额外大模型 SDK** |
 | 接口 | C++ API | C++17 库 + Python 绑定，任务式会话 API |
 | 加载模型 | 按 JSON 配置组织路径 | `bllm.load(dir)` 一行，官方 2.0 包解压即用；`bllm-make-model-dir` 生成清单 |
-| 模型覆盖 | 官方发布的 `.hbm`；Qwen3.5 与 VLA 只有 S600 版 | 官方 S100P 的 2.0 包（含 Qwen3-ASR）与 1.0 的 Qwen2.5-Omni，**加上** S100 / S100P 上的 Qwen3.5 混合 SSM、GLM-Edge |
+| 模型覆盖 | 官方发布的 `.hbm`；Qwen3.5 与 VLA 只有 S600 版 | 官方 S100P 的 2.0 包（含 Qwen3-ASR）与 1.0 的 Qwen2.5-Omni，**加上** S100 / S100P 上的 Qwen3.5 混合 SSM、GLM-Edge，以及 S600 上我们自己转换的 Qwen3.5-4B 图文包（[下载](#2-拿一个模型一分钟)） |
 | 会话 | 对话模板、多轮历史、前缀复用 | 内置 C++ tokenizer、ChatML / Phi 模板、多轮、流式、提示缓存快照 |
 | 生成控制 | 采样参数（top-k / top-p / 温度 / 重复惩罚） | 全套采样 + `logit_bias` + `logprobs` + GBNF 语法约束 / JSON Schema |
 | 服务化 | 示例级 OpenAI 服务（含 tool calls） | OpenAI 兼容 HTTP + 工具调用 / `reasoning_content`（按模型自身模板）+ Docker + 前缀缓存 + `/metrics` |

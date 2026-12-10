@@ -193,7 +193,7 @@ compares **abstraction level and positioning**, not quality (against the officia
 | Shape | a closed-source runtime library + sample programs | an open-source framework running directly on the generic hbDNN / hbUCP — **no extra LLM SDK** |
 | Interface | C++ API | C++17 library + Python bindings, task-style session API |
 | Loading a model | paths organised in a JSON config | `bllm.load(dir)`, official 2.0 packages as unzipped; `bllm-make-model-dir` writes manifests |
-| Model coverage | the officially released `.hbm`; Qwen3.5 and VLA are S600-only | the official S100P 2.0 packages (Qwen3-ASR included) and 1.0's Qwen2.5-Omni, **plus** Qwen3.5 hybrid SSM and GLM-Edge on S100 / S100P |
+| Model coverage | the officially released `.hbm`; Qwen3.5 and VLA are S600-only | the official S100P 2.0 packages (Qwen3-ASR included) and 1.0's Qwen2.5-Omni, **plus** Qwen3.5 hybrid SSM and GLM-Edge on S100 / S100P, and our own Qwen3.5-4B image-text package on S600 ([download](#2-get-a-model-one-minute)) |
 | Sessions | chat templates, multi-turn history, prefix reuse | built-in C++ tokenizer, ChatML / Phi templating, multi-turn, streaming, prompt-cache snapshots |
 | Generation control | sampling parameters (top-k / top-p / temperature / repetition penalty) | full sampling + `logit_bias` + `logprobs` + GBNF grammar constraints / JSON Schema |
 | Serving | a sample OpenAI server (with tool calls) | OpenAI-compatible HTTP + tool calls / `reasoning_content` (per the model's own template) + Docker + prefix cache + `/metrics` |
