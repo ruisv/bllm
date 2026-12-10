@@ -166,6 +166,7 @@ class TaskSlot {
 
   void run(hbUCPTaskHandle_t task, const BpuSched& s);
   void drain();
+  bool held() const { return t_ != nullptr; }   // a finished task not yet released
 
  private:
   hbUCPTaskHandle_t t_ = nullptr;

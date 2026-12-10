@@ -609,6 +609,29 @@ class NativeHybridEngine {
     return ph_ && pads_ && tail >= minTail_ && tail < N_ && P_ + N_ <= CL_;
   }
 
+  // Submit the prefill graph with the inputs bound and wait for it. The previous chunk's
+  // task is released while this one runs (TaskSlot), which hides ~90 ms a chunk on an
+  // S600 Qwen3.5-4B prefill (217 BPU segments x 4 cores). But while that task lives the
+  // runtime cannot give its engine to the new one and copies it, intermediate memory and
+  // all: 2.5 GiB there. Where the copy does not fit (that 4B, text first and then an
+  // image) the submit fails; then release first, retry, and keep doing so.
+  void runPrefill() {
+    if (pDrainFirst_) pslot_.drain();
+    hbUCPTaskHandle_t task = nullptr;
+    BLLM_NATIVE_CK(hbDNNInferV2(&task, pout_.data(), pin_.data(), ph_));
+    try {
+      pslot_.run(task, sched_);
+      return;
+    } catch (const std::runtime_error&) {
+      if (pDrainFirst_ || !pslot_.held()) throw;   // not the copy: nothing to free
+    }
+    pDrainFirst_ = true;
+    pslot_.drain();
+    task = nullptr;
+    BLLM_NATIVE_CK(hbDNNInferV2(&task, pout_.data(), pin_.data(), ph_));
+    pslot_.run(task, sched_);
+  }
+
   // One chunk through the prefill graph: `v` real, already-embedded rows (v == N_ for a
   // whole chunk; v < N_ only on a graph that takes pads, see padsTail()).
   //
@@ -684,9 +707,7 @@ class NativeHybridEngine {
       pin_[kFixedIn + c].sysMem = cur[c].m;
       pout_[1 + c].sysMem = nxt[c].m;
     }
-    hbUCPTaskHandle_t task = nullptr;
-    BLLM_NATIVE_CK(hbDNNInferV2(&task, pout_.data(), pin_.data(), ph_));
-    pslot_.run(task, sched_);
+    runPrefill();
     pLogitMem_.inval();
     // Only the LAST row's logits matter — they seed the next sampled token. Copy
     // them into the decode graph's logit buffer rather than pointing at the prefill
@@ -762,6 +783,7 @@ class NativeHybridEngine {
   int pLogitRows_ = 1;
   int N_ = 0;
   bool pads_ = false;   // the package declares its prefill graph gates pads (set_prefill_pads)
+  bool pDrainFirst_ = false;   // runPrefill(): no room for a second prefill engine
   // Measured on S100P, Qwen3.5-0.8B ctx4k: a padded chunk costs ~315 ms whatever it holds
   // and a decode step 53 ms, so stepping wins up to 6 tokens (320 ms) and padding from 7.
   // The ratio differs per build (2B/4B: ~5), hence model.json's prefill_min_tail.
