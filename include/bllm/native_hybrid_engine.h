@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -279,6 +280,7 @@ class NativeHybridEngine {
       bufA_[c].clean();                                 // CPU-written; make the BPU read it
     }
     f.read((char*)logitMem_.p(), (size_t)logitBytes);
+    logitMem_.clean();          // the decode graph writes here next; see prefillChunk()
     if (!f) throw std::runtime_error("[hybrid] truncated / corrupt state");
     P_ = hdr[3]; maxPos_ = hdr[6]; phase_ = false;
     curLogits_ = logitMem_.p(); curLogits_valid_ = true;
@@ -694,6 +696,12 @@ class NativeHybridEngine {
     std::memcpy(logitMem_.p(),
                 (const uint8_t*)pLogitMem_.p() + (size_t)(pLogitRows_ - 1) * pLogitStride_,
                 (size_t)pLogitStride_);
+    // logitMem_ is also the decode graph's OUTPUT. Left dirty in the CPU cache, these
+    // lines can be written back over the logits the next step's BPU run puts there
+    // (its inval() does it on an RDK S600), so that step re-reads this chunk's logits
+    // and repeats its token: "TheThe image…". Whether the lines are still dirty then
+    // depends on what else evicted them, so the duplicate came and went run to run.
+    logitMem_.clean();
     curLogits_ = logitMem_.p();
     curLogits_valid_ = true;
     if (v < N_) dropPadRows(nxt, v);

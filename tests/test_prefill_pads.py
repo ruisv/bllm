@@ -12,6 +12,7 @@ of the attention window. The properties checked here:
   int8, so this is checked on prompts with one clear answer);
 * a snapshot taken right after a padded chunk restores exactly — the window fix-up
   leaves the state right-aligned, which the snapshot trimming relies on;
+* the first decode step after a chunk or a restore() reads its own logits, every time;
 * it is actually faster.
 
 Needs a pads-capable Qwen3.5 package on the board; skips otherwise:
@@ -101,6 +102,27 @@ def test_snapshot_right_after_a_padded_chunk_is_exact(sess, default_tail):
     sess.restore(blob)
     sess.feed_ids(second)
     assert sess.decode_stream(max_new=16) == straight
+
+
+def test_first_step_after_a_chunk_or_restore_reads_fresh_logits(sess, default_tail):
+    """A prefill chunk's last logits (and a restored blob's) are copied by the CPU into the
+    buffer the decode graph writes next. Left dirty in the CPU cache, those lines could be
+    written back over the next step's logits, which then re-read the old ones and repeated
+    the token ("TheThe image…") — only now and then, depending on what else had evicted
+    them; seen on an RDK S600, never on an S100P. A snapshot() in between flushes them, so
+    it makes the reference, and every repeat must match it."""
+    ids = sess.encode(TEXT * 2)
+    n = sess.prefill_chunk + default_tail + 3          # one whole chunk, then a padded tail
+    sess.reset()
+    sess.feed_ids(ids[:n])
+    blob = sess.snapshot()
+    ref = sess.decode_stream(max_new=4)
+    for _ in range(6):
+        sess.reset()
+        sess.feed_ids(ids[:n])
+        assert sess.decode_stream(max_new=4) == ref, "after a prefill chunk"
+        sess.restore(blob)
+        assert sess.decode_stream(max_new=4) == ref, "after restore()"
 
 
 def test_padded_tail_is_faster_than_stepping_it(sess, default_tail):
