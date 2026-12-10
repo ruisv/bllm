@@ -156,3 +156,20 @@ def test_cli_json(tmp_path):
     if model:
         assert out["model"]["verdict"] in ("fits", "tight", "no")
         assert p.returncode == (1 if out["model"]["verdict"] == "no" else 0)
+
+
+def test_cli_load_measures_more_than_the_graphs(tmp_path):
+    """--load runs the model: what it takes includes the graphs' intermediate memory and
+    BLLM's caches, so never less than the .hbm sizes the static check adds up."""
+    _bllm()
+    model = os.environ.get("BLLM_TEST_NATIVE_DIR")
+    if not model:
+        pytest.skip("set BLLM_TEST_NATIVE_DIR")
+    script = Path(__file__).resolve().parents[1] / "python" / "bllm-bpu-mem"
+    p = subprocess.run([sys.executable, str(script), "--json", "--load", model],
+                       capture_output=True, text=True, timeout=600)
+    assert p.returncode == 0, p.stderr
+    m = json.loads(p.stdout)["model"]
+    print(json.dumps(m, indent=1))
+    assert m["verdict"] == "fits" and m["load"]["ok"]
+    assert m["load"]["taken"] >= m["need"]

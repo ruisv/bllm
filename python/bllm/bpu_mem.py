@@ -12,6 +12,12 @@ Ships with the package, so `conda install bllm` puts it on PATH:
     bllm-bpu-mem                      # the board's ION regions and the free BPU memory
     bllm-bpu-mem <model dir>          # ... and whether that model fits
     bllm-bpu-mem <model dir> --json   # the same as JSON
+    bllm-bpu-mem <model dir> --load   # load it and run every graph once: what it really takes
+
+The .hbm sizes are only part of it. A graph also takes intermediate and temporary memory
+when it first runs, and BLLM its caches: the S600 Qwen3.5-4B package is 8.4 GiB of graphs
+and 16 GiB running. So without --load "fits" means the graphs fit, which is necessary, not
+sufficient; --load (tens of seconds for a large model) answers the question itself.
 
 The free memory is measured by allocating it, so the probe briefly takes up to all of it: a
 model that another process loads at that moment can fail to allocate. It takes 0.3 s with
@@ -153,7 +159,50 @@ def assess(graphs: "list[tuple[str, int]]", mem: "dict[str, int]") -> dict:
         if not total:
             reasons.append("each graph fits a free block; the total was not measured, run "
                            "without --quick to check that they fit together")
+    if verdict != "no":
+        reasons.append("only the .hbm sizes are counted: running also takes each graph's "
+                       "intermediate memory and BLLM's caches, several GiB for a large model "
+                       "— `--load` measures it")
     return {"verdict": verdict, "too_big": too_big, "need": need, "reasons": reasons}
+
+
+def measure_load(path: str) -> dict:
+    """Load the model at `path`, run each of its graphs once, and say what that took.
+
+    Free BPU memory is measured before and after feeding a prompt longer than one prefill
+    chunk (with a picture when the model has a vision tower) and decoding a token, so the
+    graphs' intermediate memory, allocated on their first run, is counted. A model that
+    does not fit fails right here, which answers the question too. Returns {"ok": True,
+    "taken": bytes, "free_after": bytes, "largest_after": bytes} or {"ok": False,
+    "error": str}.
+    """
+    import gc
+
+    import bllm
+    import numpy as np
+
+    before = bllm.bpu_memory()
+    session = None
+    try:
+        session = bllm.load(path)
+        prompt = "The printing press spread across Europe within fifty years. " * 12
+        if isinstance(session, bllm.NativeVlmSession):
+            ramp = np.arange(320, dtype=np.uint8)
+            img = np.stack([np.add.outer(ramp, ramp), np.add.outer(ramp, ramp[::-1]),
+                            np.broadcast_to(ramp[:, None], (320, 320))], -1).astype(np.uint8)
+            session.chat(prompt, images=[np.ascontiguousarray(img)], max_new=2)
+        else:
+            session.chat(prompt, max_new=2)
+        after = bllm.bpu_memory()
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        del session
+        gc.collect()
+    taken = (before["total_cached"] - after["total_cached"]
+             + before["total_uncached"] - after["total_uncached"])
+    return {"ok": True, "taken": taken, "free_after": after["total_cached"],
+            "largest_after": after["largest_cached"]}
 
 
 def _gib(n: int) -> str:
@@ -200,6 +249,9 @@ def main(argv: "list[str] | None" = None) -> int:
     ap.add_argument("--quick", action="store_true",
                     help="measure only the largest blocks, not the totals")
     ap.add_argument("--json", action="store_true", help="print JSON")
+    ap.add_argument("--load", action="store_true",
+                    help="load the model and run every graph once, to measure what it "
+                         "really takes (tens of seconds for a large model)")
     ap.add_argument("--verbose", action="store_true",
                     help="keep the runtime's own log lines (one error per failed allocation)")
     args = ap.parse_args(argv)
@@ -225,8 +277,17 @@ def main(argv: "list[str] | None" = None) -> int:
         print(f"bllm-bpu-mem: {err}", file=sys.stderr)
         return 2
 
+    if args.load and not graphs:
+        print("bllm-bpu-mem: --load needs a model directory", file=sys.stderr)
+        return 2
     regions = ion_regions()
     result = assess(graphs, mem) if graphs else None
+    load = None
+    if args.load and result["verdict"] != "no":
+        with quiet if args.verbose else _silenced():
+            load = measure_load(args.model)
+        result["load"] = load
+        result["verdict"] = "fits" if load["ok"] else "no"
 
     if args.json:
         out = {"soc": info.get("soc_name", ""), "ucp_version": info.get("ucp_version", ""),
@@ -254,11 +315,22 @@ def main(argv: "list[str] | None" = None) -> int:
                 flag = "   too big for the largest block" if n in result["too_big"] else ""
                 print(f"  {n:<{w}}  {_gib(s):>10}{flag}")
             print(f"  {'all graphs':<{w}}  {_gib(result['need']):>10}")
-            verdict = {"fits": "fits", "tight": "fits, but tight",
-                       "no": "does not fit"}[result["verdict"]]
-            print(f"  -> {verdict}")
-            for r in result["reasons"]:
-                print(f"     {r}")
+            if load is None:
+                verdict = {"fits": "the graphs fit", "tight": "the graphs fit, but tight",
+                           "no": "does not fit"}[result["verdict"]]
+                print(f"  -> {verdict}")
+                for r in result["reasons"]:
+                    print(f"     {r}")
+            elif load["ok"]:
+                print(f"  -> fits: loaded and ran, it took {_gib(load['taken'])}; "
+                      f"{_gib(load['free_after'])} left free "
+                      f"(largest block {_gib(load['largest_after'])})")
+            else:
+                print(f"  -> does not fit: loading and running it failed")
+                print(f"     {load['error']}")
+                print("     free memory is what other processes leave: stop those using "
+                      "the BPU and try again, or enlarge the ION regions (`sudo "
+                      "hb_switch_ion.sh bpu_first` and reboot)")
     if result and result["verdict"] == "no":
         return 1
     return 0

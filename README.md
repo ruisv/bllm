@@ -231,7 +231,8 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # ≤3B；Qwen3.5
 ```
 
 拿不准放不放得下，就运行 `bllm-bpu-mem <模型目录>`：它实测现在空闲的 BPU 内存，再拿模型的每张图
-去比（见 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
+去比；加 `--load` 会真的加载模型跑一遍，量出包括中间内存在内的实际占用（见
+[`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
 
 性能模式不跨重启保持，每次开机设一遍（见 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
 

@@ -42,7 +42,12 @@ two regions: no block reaches 2 GiB, so Qwen3.5-4B (a ~4 GiB decoder) loads neit
 as image+text. On an S100P one block can span them — in `bpu_first` (3 × 5 GiB) the largest
 block is the whole 14.5 GiB that is free. Given a model directory, `bllm-bpu-mem <model dir>`
 lists each graph's size and gives a verdict (fits / tight / does not fit, the last with exit
-code 1) and the reasons. The probe briefly takes up to all the free BPU memory, so a model
+code 1) and the reasons. That compares only the `.hbm` sizes, which is necessary, not
+sufficient: a graph also takes intermediate memory when it first runs, and BLLM its caches,
+several GiB more for a large model (the S600 Qwen3.5-4B package is 8.4 GiB of graphs and takes
+18 GiB running), so it says only that the graphs fit. `--load` loads the model and runs every
+graph once, and reports what that took and what is left; a model that does not fit fails
+there (exit code 1). It takes tens of seconds for a large model. The probe briefly takes up to all the free BPU memory, so a model
 another process loads at that moment can fail to allocate; it takes 0.3 s (the S600 above) to
 3 s (an S100P with 15 GiB). `--quick` skips the totals; `--json` prints JSON.
 

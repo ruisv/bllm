@@ -256,7 +256,8 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # <=3B; bpu_first
 ```
 
 Not sure a model fits? `bllm-bpu-mem <model dir>` measures the free BPU memory and checks each
-of the model's graphs against it (see [`docs/MODELS.en.md`](docs/MODELS.en.md)).
+of the model's graphs against it; `--load` loads the model and runs it once, to measure what it
+really takes, intermediate memory included (see [`docs/MODELS.en.md`](docs/MODELS.en.md)).
 
 Performance mode does not survive a reboot; set it once per boot (see
 [`docs/MODELS.en.md`](docs/MODELS.en.md)).
