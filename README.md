@@ -240,7 +240,8 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # ≤3B；Qwen3.5
 
 最快的一条：**下载我们编译好、可直接 `bllm.load()` 的模型包**。Qwen3.5 图文（VLM）发布在
 Hugging Face，附带完整验收数据的 model card；仓库里按板子分目录（`s100p/` 给 RDK S100P，
-`s100/` 给 RDK S100，4B 只有 `s100p/`），每个下面是 ctx4k / ctx512 两档：
+`s100/` 给 RDK S100，`s600/` 给 RDK S600），每个下面是 ctx4k / ctx512 两档。4B 没有 `s100/`；
+`s600/` 目前只有 4B 的 ctx4k，需要 bllm ≥ 0.10.3：
 
 **📦 [ruisv/bllm-qwen3.5-0.8b](https://huggingface.co/ruisv/bllm-qwen3.5-0.8b) ·
 [ruisv/bllm-qwen3.5-2b](https://huggingface.co/ruisv/bllm-qwen3.5-2b) ·
@@ -572,7 +573,7 @@ llm.set_bpu_priority(0)      # 最低，让视觉抢占 BPU 队列
 | Qwen3.5-4B（混合 SSM，VLM） | S100P | 4096 | **6.14 tok/s** |
 | Qwen2.5-1.5B（稠密） | S100P | 1024 | **约 24 tok/s** |
 | Qwen3.5-0.8B（混合 SSM） | S600（单核） | — | **42.7 tok/s** |
-| Qwen3.5-4B（混合 SSM） | S600（4 核并行） | — | **27 tok/s** |
+| Qwen3.5-4B（混合 SSM，VLM） | S600（4 核） | 4096 | **14.3 tok/s** |
 
 官方 LLM 2.0 包（S100P，w4/w8 权重）的解码速度与官方运行时持平：Qwen3-0.6B w8 **39.7**、
 Qwen3-1.7B w4 **28.4**、Qwen3-4B w4 **15.8**、Qwen3-8B w4 **9.4**、MiniCPM5-2B w4 **28.4** tok/s

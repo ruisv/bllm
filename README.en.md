@@ -266,8 +266,9 @@ Performance mode does not survive a reboot; set it once per boot (see
 
 Fastest route: **download a ready-to-`bllm.load()` package**. Qwen3.5 image+text
 (VLM) is published on Hugging Face with a full acceptance record on the model card;
-each repo has a folder per board (`s100p/` for an RDK S100P, `s100/` for an RDK S100 —
-4B is `s100p/` only), each with a ctx4k and a ctx512 build:
+each repo has a folder per board (`s100p/` for an RDK S100P, `s100/` for an RDK S100,
+`s600/` for an RDK S600), each with a ctx4k and a ctx512 build. 4B has no `s100/`;
+`s600/` is so far 4B ctx4k only, and needs bllm ≥ 0.10.3:
 
 **📦 [ruisv/bllm-qwen3.5-0.8b](https://huggingface.co/ruisv/bllm-qwen3.5-0.8b) ·
 [ruisv/bllm-qwen3.5-2b](https://huggingface.co/ruisv/bllm-qwen3.5-2b) ·
@@ -636,7 +637,7 @@ Measured on the board (int8 weights; decode throughput and first-token latency):
 | Qwen3.5-4B (hybrid SSM, VLM) | S100P | 4096 | **6.14 tok/s** |
 | Qwen2.5-1.5B (dense) | S100P | 1024 | **~24 tok/s** |
 | Qwen3.5-0.8B (hybrid SSM) | S600 (single core) | — | **42.7 tok/s** |
-| Qwen3.5-4B (hybrid SSM) | S600 (4 cores) | — | **27 tok/s** |
+| Qwen3.5-4B (hybrid SSM, VLM) | S600 (4 cores) | 4096 | **14.3 tok/s** |
 
 Official LLM 2.0 packages (S100P, w4/w8 weights) decode at the official runtime's speed:
 Qwen3-0.6B w8 **39.7**, Qwen3-1.7B w4 **28.4**, Qwen3-4B w4 **15.8**, Qwen3-8B w4 **9.4**,
