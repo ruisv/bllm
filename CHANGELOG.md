@@ -8,6 +8,37 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.3] — 2026-12-09
+
+Qwen3.5-4B on an RDK S600: a text turn and then an image no longer runs out of BPU memory.
+`bllm-bpu-mem --load` measures what a model really takes.
+
+### Added
+- **`bllm-bpu-mem --load`: what a model really takes.** It loads the model, runs every graph
+  once (a prompt longer than one prefill chunk, an image too when there is a vision tower,
+  one decoded token) and reports the BPU memory that took and what is left; a model that
+  cannot run fails there, with exit code 1. Tens of seconds for a large model.
+
+### Changed
+- **`bllm-bpu-mem` without `--load` says only that the graphs fit.** It adds up the `.hbm`
+  sizes, but a graph also takes intermediate memory when it first runs, and BLLM its caches:
+  the S600 Qwen3.5-4B package is 8.4 GiB of graphs and 18 GiB running, and the static check
+  called it a fit on a board where it could not load. The verdict now says "the graphs fit"
+  and points to `--load`. The JSON verdict values are unchanged.
+
+### Fixed
+- **Qwen3.5: text and then an image could run a large model out of BPU memory.** A prefill
+  chunk's task is released while the next one runs, which hides ~90 ms a chunk on the S600
+  Qwen3.5-4B prefill. While it lives, though, the runtime cannot give its engine to the new
+  task and copies it, intermediate memory and all (2.5 GiB there). After a text turn that
+  copy no longer fit, and the image's first chunk failed with "hbUCPSubmitTask failed".
+  A failed submit now releases the previous task and retries, and the session keeps doing
+  so. Where the copy fits nothing changes; where it does not, the session runs on one engine
+  (16.0 GiB instead of 18.5) — the runtime logs the failed allocation once.
+- Three tests depended on the model or the picture they got: the image test asked for the
+  main colour (a blue bus is "蓝色" seen or not), the stop-string and multi-turn tests let
+  the model think or sample, and the overflow test's prompt fit in a Qwen3.5 4k window.
+
 ## [0.10.2] — 2026-12-09
 
 Qwen3.5 on an RDK S600: the token after a prefill chunk or a `restore()` no longer
@@ -999,7 +1030,8 @@ driving compiled `.hbm` graphs natively on the BPU (hbDNN / hbUCP), no extra LLM
 - **Packaging** — conda packages (`bllm`, `libbllm`, `tokenizers-cpp`) for linux-aarch64;
   `find_package(bllm)` for C++ consumers.
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/ruisv/bllm/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/ruisv/bllm/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ruisv/bllm/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/ruisv/bllm/compare/v0.9.0...v0.10.0

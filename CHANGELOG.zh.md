@@ -7,6 +7,33 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.10.3] — 2026-12-09
+
+RDK S600 上的 Qwen3.5-4B：先聊文字、再发图片，不会再把 BPU 内存用光。`bllm-bpu-mem --load`
+能量出模型实际要占多少内存。
+
+### 新增
+- **`bllm-bpu-mem --load`：模型实际要占多少。** 它会加载模型、把每张图跑一遍（一段超过一个
+  prefill 分块的提示词，有视觉塔时再加一张图，再解码一个 token），报告占用了多少 BPU 内存、
+  还剩多少；跑不起来就在这一步失败，退出码为 1。大模型要几十秒。
+
+### 变更
+- **不加 `--load` 时，`bllm-bpu-mem` 只说"图放得下"。** 它只把 `.hbm` 的大小加起来，但图第一次
+  运行时还要分配中间内存，BLLM 还有自己的缓存：S600 的 Qwen3.5-4B 包各图共 8.4 GiB，跑起来占
+  18 GiB，静态检查曾在一块加载不了它的板子上判它"放得下"。现在结论写成"图放得下"，并提示用
+  `--load`。JSON 里的结论取值不变。
+
+### 修复
+- **Qwen3.5：先聊文字、再发图片，大模型可能用光 BPU 内存。** 引擎在下一块 prefill 运行期间才
+  释放上一块的任务，这在 S600 的 Qwen3.5-4B prefill 上每块能藏住约 90 ms。但任务没释放时，
+  运行库不能把它的执行引擎交给新任务，只好复制一份，连同中间内存（这里是 2.5 GiB）。聊过一轮
+  文字之后这份复制放不下了，图片的第一块 prefill 就报 "hbUCPSubmitTask failed"。现在提交失败
+  时会先释放上一块的任务再重试，这个会话之后也一直先释放。放得下复制时一切照旧；放不下时会话
+  只用一份引擎（16.0 GiB，而不是 18.5），运行库会打印一次分配失败的日志。
+- 有三个测试依赖于拿到的是哪个模型、哪张图：看图测试问的是主要颜色（蓝色公交车看没看图都答
+  "蓝色"），stop 字符串和多轮测试让模型思考或采样，溢出测试的提示词在 Qwen3.5 的 4k 窗口里
+  放得下。
+
 ## [0.10.2] — 2026-12-09
 
 RDK S600 上的 Qwen3.5：prefill 分块或 `restore()` 之后的那个 token 不会再时不时出现两遍。
@@ -757,7 +784,8 @@ snapshot 原语时，服务端降级为完整重新 prefill，并在启动时说
 - **打包** —— linux-aarch64 的 conda 包（`bllm`、`libbllm`、`tokenizers-cpp`）；C++ 使用方可用
   `find_package(bllm)`。
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/ruisv/bllm/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/ruisv/bllm/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ruisv/bllm/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/ruisv/bllm/compare/v0.9.0...v0.10.0
