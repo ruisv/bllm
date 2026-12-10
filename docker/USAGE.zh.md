@@ -34,7 +34,9 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # ≤3B 用 bal
 # ② 若 Docker 守护进程报 iptables(nf_tables)错,切到 legacy(此板内核只有 legacy xtables)
 sudo update-alternatives --set iptables /usr/sbin/iptables-legacy
 
-# ③(可选)开 BPU 性能模式,decode 更快 —— 在主机做一次即可
+# ③(可选)开 BPU 性能模式,decode 更快 —— 在主机做,每次开机一遍
+#    下面两行只适用于 RDK S100P(和官方 set_performance_mode.sh 一样),别在 S100/S600 上写;
+#    S600 看 /sys/class/devfreq/*.bpu/governor 是否为 performance,见 docs/MODELS.zh.md
 sudo /usr/bin/busybox devmem 0x2b047000 32 0x99
 sudo /usr/bin/busybox devmem 0x2b047004 32 0x99
 ```

@@ -51,12 +51,30 @@ there (exit code 1). It takes tens of seconds for a large model. The probe brief
 another process loads at that moment can fail to allocate; it takes 0.3 s (the S600 above) to
 3 s (an S100P with 15 GiB). `--quick` skips the totals; `--json` prints JSON.
 
-Performance mode does **not** survive a reboot; set it once per boot:
+Performance mode is set differently on each of the three boards:
 
-```bash
-sudo /usr/bin/busybox devmem 0x2b047000 32 0x99
-sudo /usr/bin/busybox devmem 0x2b047004 32 0x99
-```
+- **RDK S100P**: write two registers, which is what D-Robotics' official
+  `set_performance_mode.sh` does. It does **not** survive a reboot; set it once per boot, and
+  read it back before you measure (`devmem 0x2b047000 32` should read `0x00000099`):
+
+  ```bash
+  sudo /usr/bin/busybox devmem 0x2b047000 32 0x99
+  sudo /usr/bin/busybox devmem 0x2b047004 32 0x99
+  ```
+
+  These addresses are for the **S100P only**: the official script reads the board ID first
+  and exits on any other board. Do not write them on an S100 or an S600.
+- **RDK S600**: check the BPU clock governor, one per core; each should be `performance`.
+  BLLM's S600 numbers were measured that way (all four cores at 1.5 GHz), and on the S600 we
+  measured on (system software 5.1.0) that is how it comes up after a reboot:
+
+  ```bash
+  cat /sys/class/devfreq/*.bpu/governor
+  # if any is not performance:
+  for g in /sys/class/devfreq/*.bpu/governor; do echo performance | sudo tee $g; done
+  ```
+
+- **RDK S100**: the official script does nothing on it, and BLLM has not measured another way.
 
 ## 2. Official LLM 2.0 packages: unzip and load (S100P)
 

@@ -234,7 +234,7 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # ≤3B；Qwen3.5
 去比；加 `--load` 会真的加载模型跑一遍，量出包括中间内存在内的实际占用（见
 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
 
-性能模式不跨重启保持，每次开机设一遍（见 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
+性能模式按板子设：S100P 写两个寄存器、每次开机一遍，S600 确认 BPU 调频策略是 `performance`（见 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
 
 ### 2. 拿一个模型（一分钟）
 

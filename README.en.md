@@ -259,7 +259,8 @@ Not sure a model fits? `bllm-bpu-mem <model dir>` measures the free BPU memory a
 of the model's graphs against it; `--load` loads the model and runs it once, to measure what it
 really takes, intermediate memory included (see [`docs/MODELS.en.md`](docs/MODELS.en.md)).
 
-Performance mode does not survive a reboot; set it once per boot (see
+Performance mode depends on the board: on an S100P write two registers once per boot, on an
+S600 check that the BPU clock governor is `performance` (see
 [`docs/MODELS.en.md`](docs/MODELS.en.md)).
 
 ### 2. Get a model (one minute)

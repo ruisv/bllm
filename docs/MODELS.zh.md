@@ -46,12 +46,29 @@ BPU memory on D-Robotics RDK S600 MCB V0p2 (UCP 3.13.6)
 占用最多全部的空闲 BPU 内存，别的进程恰好在那一刻加载模型可能失败；耗时从 0.3 秒（上面这块
 S600）到 3 秒（15 GiB 的 S100P）。`--quick` 不测总量，`--json` 输出 JSON。
 
-性能模式**不跨重启保持**，每次开机后设一遍：
+性能模式按板子设，三块板做法不同：
 
-```bash
-sudo /usr/bin/busybox devmem 0x2b047000 32 0x99
-sudo /usr/bin/busybox devmem 0x2b047004 32 0x99
-```
+- **RDK S100P**：写两个寄存器，和 D-Robotics 官方的 `set_performance_mode.sh` 做的一样。
+  **不跨重启保持**，每次开机后设一遍；测速前读回确认（`devmem 0x2b047000 32` 应读出 `0x00000099`）：
+
+  ```bash
+  sudo /usr/bin/busybox devmem 0x2b047000 32 0x99
+  sudo /usr/bin/busybox devmem 0x2b047004 32 0x99
+  ```
+
+  这两个地址**只适用于 S100P**：官方脚本先读板子 ID，不是 S100P 就直接退出。不要在 S100 或
+  S600 上写。
+- **RDK S600**：看 BPU 的调频策略，每个核一项，都应是 `performance`。BLLM 在 S600 上的实测数字
+  就是在这个状态下测的（4 个核都在 1.5 GHz）；在我们测的那台 S600（系统 5.1.0）上，重启后默认
+  就是这样：
+
+  ```bash
+  cat /sys/class/devfreq/*.bpu/governor
+  # 有不是 performance 的：
+  for g in /sys/class/devfreq/*.bpu/governor; do echo performance | sudo tee $g; done
+  ```
+
+- **RDK S100**：官方脚本在它上面什么都不做，BLLM 也没有实测过别的做法。
 
 ## 二、官方 LLM 2.0 包：解压即用（S100P）
 

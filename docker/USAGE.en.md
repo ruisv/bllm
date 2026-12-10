@@ -39,7 +39,10 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # balanced for 
 #    (this kernel ships only the legacy xtables path)
 sudo update-alternatives --set iptables /usr/sbin/iptables-legacy
 
-# ③ (optional) Enable BPU performance mode for faster decode — do it once on the host
+# ③ (optional) Enable BPU performance mode for faster decode — on the host, once per boot.
+#    These two lines are for an RDK S100P only (what the official set_performance_mode.sh
+#    does); do not write them on an S100 or S600. On an S600 check that
+#    /sys/class/devfreq/*.bpu/governor reads performance — see docs/MODELS.en.md
 sudo /usr/bin/busybox devmem 0x2b047000 32 0x99
 sudo /usr/bin/busybox devmem 0x2b047004 32 0x99
 ```
