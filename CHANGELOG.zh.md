@@ -7,6 +7,11 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.10.2] — 2026-12-09
+
+RDK S600 上的 Qwen3.5：prefill 分块或 `restore()` 之后的那个 token 不会再时不时出现两遍。
+另外新增 `bllm-bpu-mem`，查看还有多少空闲 BPU 内存。
+
 ### 新增
 - **`bllm-bpu-mem`：还有多少空闲 BPU 内存，模型放不放得下。** BPU 只能用设备树预留的
   ION 区域，而且每张图的权重是一次性整块分配的，所以模型最大的 `.hbm` 要放得进最大的空闲块，
@@ -15,6 +20,16 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
   （退出码 1）的结论和处理办法。在 ION 区域为 `cpu_first` 大小的 S600 上，它测出没有一块超过
   1.98 GiB，所以 Qwen3.5-4B 无论哪种形式都加载不了。`--quick` 只测最大块，`--json` 输出
   JSON。另有 `bllm.bpu_memory()` 和 C++ 的 `bllm::probeBpuMemory()`。
+
+### 修复
+- **Qwen3.5（混合模型）：prefill 分块或 `restore()` 之后的那个 token 可能重复。** 引擎用 CPU
+  把分块最后一行的 logits（或恢复出来的 logits）拷进 decode 图下一步要写的缓冲区，却没有把
+  CPU cache 刷回。在 RDK S600 上，下一步对这块缓冲区做 invalidate 时会把这些脏数据写回去，盖掉
+  BPU 刚算出的 logits，于是这一步读到的还是旧值，重复了上一个 token（"TheThe image…"、
+  "HelloHello"）。会不会出现取决于这些 cache 行有没有先被别的访问挤出去，所以时有时无。现在
+  CPU 每次写完都会刷回。S100P 上从未出现过，回复不变。`tests/test_prefill_pads.py` 新增一项
+  测试，把这两种情况各重复多次，与刷新过缓冲区的参照结果对比；不带修复时它在 S600 上会失败。
+- `native_hybrid_engine.h` 补上 `#include <functional>`，用 gcc 13（Ubuntu 24.04）也能编译了。
 
 ## [0.10.1] — 2026-11-27
 
@@ -742,7 +757,8 @@ snapshot 原语时，服务端降级为完整重新 prefill，并在启动时说
 - **打包** —— linux-aarch64 的 conda 包（`bllm`、`libbllm`、`tokenizers-cpp`）；C++ 使用方可用
   `find_package(bllm)`。
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/ruisv/bllm/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ruisv/bllm/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/ruisv/bllm/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ruisv/bllm/compare/v0.8.0...v0.9.0

@@ -8,6 +8,11 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.2] — 2026-12-09
+
+Qwen3.5 on an RDK S600: the token after a prefill chunk or a `restore()` no longer
+sometimes comes out twice. And `bllm-bpu-mem`, to see how much BPU memory is free.
+
 ### Added
 - **`bllm-bpu-mem`: how much BPU memory is free, and whether a model fits.** The BPU can use
   only the ION regions the device tree reserves, and each graph's weights load as one
@@ -18,6 +23,18 @@ All notable changes to BLLM are documented here. The format follows
   it. On an S600 whose ION regions have their `cpu_first` sizes it finds no block over
   1.98 GiB, so Qwen3.5-4B cannot load there in any form. `--quick` measures only the largest
   blocks; `--json` prints JSON. Also `bllm.bpu_memory()` and C++ `bllm::probeBpuMemory()`.
+
+### Fixed
+- **Qwen3.5 (hybrid): the token after a prefill chunk or a `restore()` could repeat.** The
+  engine copied the chunk's last logits (or the restored ones) into the buffer the decode
+  graph writes next and left them dirty in the CPU cache. On an RDK S600 the next step's
+  cache invalidate wrote them back over the logits the BPU had just produced, so that step
+  read the old ones and repeated the token — "TheThe image…", "HelloHello" — in some runs
+  and not others, depending on what else had evicted those lines. The buffer is now cleaned
+  after every CPU write. An S100P never showed it, and its replies are unchanged. A new test
+  in `tests/test_prefill_pads.py` repeats both cases against a reference whose buffer was
+  flushed; it fails on an S600 without the fix.
+- `native_hybrid_engine.h` includes `<functional>`, so it builds with gcc 13 (Ubuntu 24.04).
 
 ## [0.10.1] — 2026-11-27
 
@@ -982,7 +999,8 @@ driving compiled `.hbm` graphs natively on the BPU (hbDNN / hbUCP), no extra LLM
 - **Packaging** — conda packages (`bllm`, `libbllm`, `tokenizers-cpp`) for linux-aarch64;
   `find_package(bllm)` for C++ consumers.
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/ruisv/bllm/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ruisv/bllm/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/ruisv/bllm/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ruisv/bllm/compare/v0.8.0...v0.9.0
