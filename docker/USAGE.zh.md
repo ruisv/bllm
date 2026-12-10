@@ -29,7 +29,7 @@
 
 ```bash
 # ① 放大 ION carveout(LLM 必须,否则运行时 alloc 时段错误),之后重启
-sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # ≤3B 用 balanced;7B 用 bpu_first
+sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # ≤3B 用 balanced;Qwen3.5-4B 和 7B 用 bpu_first
 
 # ② 若 Docker 守护进程报 iptables(nf_tables)错,切到 legacy(此板内核只有 legacy xtables)
 sudo update-alternatives --set iptables /usr/sbin/iptables-legacy
@@ -276,7 +276,7 @@ OpenAI SDK:`client.audio.transcriptions.create(model="asr", file=open("q.wav", "
 | `BLLM_CACHE_MAX_MB` | `auto` | 前缀缓存预算(MB),或 `auto`(取 `MemAvailable` 的 40%,256 MB–4 GB);`0` 关闭 |
 | `BLLM_CACHE_TTL_S` | `1800` | 缓存前缀多久没用就丢弃(秒) |
 | `BLLM_CACHE_MAX_ENTRIES` | `64` | 与字节预算并行的条数上限 |
-| `BLLM_PERF_MODE` | `0` | `1` = 容器内戳 BPU 性能寄存器(需 `--privileged`;更推荐在主机做) |
+| `BLLM_PERF_MODE` | `0` | `1` = 容器内写 BPU 性能寄存器(需 `--privileged`;更推荐在主机做)。只在 RDK S100P 上写,其他板子跳过并打印提示;S600 在主机上设 BPU 调频策略 |
 | `BLLM_PORT` / `BLLM_HOST` | `8866` / `0.0.0.0` | 监听地址 |
 
 
@@ -357,7 +357,7 @@ docker stats bllm-serve             # 资源占用
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| 启动即退出,日志报 alloc / 段错误 | ION carveout 没放大 → 跑第 1 步 `hb_switch_ion.sh balanced` 后**重启** |
+| 启动即退出,日志报 alloc / 段错误 | ION carveout 没放大 → 跑第 1 步 `hb_switch_ion.sh balanced`(Qwen3.5-4B 和 7B 用 `bpu_first`)后**重启**;`bllm-bpu-mem --load <模型目录>` 可实测要多少 |
 | `docker run` 报 iptables / 网络失败 | 必须 `--network host`;守护进程层面切 `iptables-legacy`(第 1 步 ②) |
 | 找不到 `/dev/bpu` 等设备 | 板上 BPU 驱动没加载 / 节点名不同;`ls /dev/ | grep -E 'bpu|ion'` 核对 |
 | 加载报 `.so` 找不到符号 / GLIBC | 板子 BSP/驱动升级了,镜像里的 `/usr/hobot/lib` 闭包 ABI 不匹配 → 需重新构建镜像 |

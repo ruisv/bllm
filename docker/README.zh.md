@@ -108,7 +108,7 @@ OpenAI 兼容的 `/v1/chat/completions`（流式 + 非流式；对带对话模�
 | `BLLM_CACHE_MAX_MB` | `auto` | 前缀缓存预算（MB），或 `auto`（`MemAvailable` 的 40%，256 MB–4 GB）；`0` 关闭 |
 | `BLLM_CACHE_TTL_S` | `1800` | 缓存的前缀这么久没用就丢弃 |
 | `BLLM_CACHE_MAX_ENTRIES` | `64` | 与字节预算并行的条数上限 |
-| `BLLM_PERF_MODE` | `0` | `1` = 戳 BPU 性能寄存器（需 `--privileged`；更推荐在主机上做） |
+| `BLLM_PERF_MODE` | `0` | `1` = 写 BPU 性能寄存器（需 `--privileged`；更推荐在主机上做）。只在 RDK S100P 上写，其他板子跳过并打印提示 |
 | `BLLM_CORS_ORIGINS` | `*` | 允许的 CORS 源（逗号分隔）；默认全开给浏览器客户端 |
 | `BLLM_PORT` / `BLLM_HOST` | `8866` / `0.0.0.0` | 监听地址 |
 
@@ -183,7 +183,7 @@ docker run -d --name bllm-serve --network host --restart unless-stopped \
 ## 主机前提（一次性，在容器外）
 
 - **ION carveout**：`sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot`
-  （7B 用 `bpu_first`）。这是开机时的内核 carveout —— 在容器里设不了。
+  （Qwen3.5-4B 和 7B 用 `bpu_first`）。这是开机时的内核 carveout —— 在容器里设不了。
 - **Docker**：如果守护进程在 `iptables (nf_tables)` 上报错，切到 legacy
   后端：`sudo update-alternatives --set iptables /usr/sbin/iptables-legacy`
   （这个内核只带 legacy xtables 路径）。

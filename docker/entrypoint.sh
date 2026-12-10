@@ -2,17 +2,25 @@
 # bllm-serve entrypoint: optional BPU performance mode, then launch uvicorn.
 set -euo pipefail
 
-# Optional BPU performance mode (S100/S100P register pokes). Needs --privileged
-# + a writable /dev/mem. Prefer doing this once on the HOST; this is a
-# convenience for self-contained deploys. Register addresses are board-specific
-# (these are S100/S100P); override via BLLM_PERF_REGS="addr0 addr1".
+# Optional BPU performance mode. Needs --privileged + a writable /dev/mem. Prefer
+# doing this once on the HOST; this is a convenience for self-contained deploys.
+# The two register writes are what D-Robotics' set_performance_mode.sh does, and
+# that script writes them on an RDK S100P only (it reads the board ID and exits on
+# any other board), so this does the same: on an S100 or S600 it writes nothing.
+# On an S600 the BPU clocks follow /sys/class/devfreq/*.bpu/governor — set that on
+# the host (docs/MODELS). BLLM_PERF_REGS="addr0 addr1" overrides the addresses and
+# skips the board check.
 if [ "${BLLM_PERF_MODE:-0}" = "1" ]; then
     regs="${BLLM_PERF_REGS:-0x2b047000 0x2b047004}"
-    if [ -w /dev/mem ]; then
+    board=$( (cat /proc/device-tree/model 2>/dev/null || true) | tr -d '\000')
+    if [ ! -w /dev/mem ]; then
+        echo "[entrypoint] WARN: perf mode requested but /dev/mem not writable (need --privileged)"
+    elif [ -z "${BLLM_PERF_REGS:-}" ] && [[ "$board" != *S100P* ]]; then
+        echo "[entrypoint] WARN: perf mode skipped: its register writes are for an RDK S100P," \
+             "this board is '${board:-unknown}' (set performance mode on the host, see docs/MODELS)"
+    else
         for r in $regs; do busybox devmem "$r" 32 0x99 || true; done
         echo "[entrypoint] BPU performance mode set ($regs)"
-    else
-        echo "[entrypoint] WARN: perf mode requested but /dev/mem not writable (need --privileged)"
     fi
 fi
 

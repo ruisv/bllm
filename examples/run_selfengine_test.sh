@@ -29,9 +29,12 @@ else
   ldd "$BIN" | grep -iE "dnn|hbucp|hbrt" | sed 's/^/     /'
 fi
 
-# best-effort performance mode (ignore if not permitted)
-sudo /usr/bin/busybox devmem 0x2b047000 32 0x99 2>/dev/null || true
-sudo /usr/bin/busybox devmem 0x2b047004 32 0x99 2>/dev/null || true
+# best-effort performance mode (ignore if not permitted). These two registers are
+# what D-Robotics' set_performance_mode.sh writes, on an RDK S100P only.
+if tr -d '\000' < /proc/device-tree/model 2>/dev/null | grep -q S100P; then
+  sudo /usr/bin/busybox devmem 0x2b047000 32 0x99 2>/dev/null || true
+  sudo /usr/bin/busybox devmem 0x2b047004 32 0x99 2>/dev/null || true
+fi
 
 echo ">> running generation test ..."
 python3 "$HERE/test_selfengine.py" --engine "$BIN" --hbm "$HBM" --config "$CONFIG"

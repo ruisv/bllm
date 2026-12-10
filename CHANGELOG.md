@@ -8,6 +8,16 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **Docker: both images pin bllm 0.10.3.** They were still at 0.10.1, without the two
+  fixes the S600 Qwen3.5-4B package needs (0.10.2, 0.10.3).
+- **Docker: `BLLM_PERF_MODE=1` writes the performance registers on an RDK S100P only.** The
+  two writes are what D-Robotics' `set_performance_mode.sh` does, and that script reads the
+  board ID and exits on any other board; the entrypoint wrote them on every board, the S600
+  image included. On another board it now skips them with a message; `BLLM_PERF_REGS`
+  still overrides. The guides say per board how to set performance mode — on an S600, the
+  BPU clock governor.
+
 ## [0.10.3] — 2026-12-09
 
 Qwen3.5-4B on an RDK S600: a text turn and then an image no longer runs out of BPU memory.

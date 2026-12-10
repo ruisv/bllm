@@ -33,7 +33,7 @@ Run these on the **board**, not inside the container:
 
 ```bash
 # ① Enlarge the ION carveout (required for LLMs, or the runtime segfaults on alloc), then reboot
-sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # balanced for ≤3B; bpu_first for 7B
+sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # balanced for ≤3B; bpu_first for Qwen3.5-4B and 7B
 
 # ② If the Docker daemon errors on iptables (nf_tables), switch to legacy
 #    (this kernel ships only the legacy xtables path)
@@ -311,7 +311,7 @@ existing client at `http://<board-ip>:8866/v1`:
 | `BLLM_API_KEY` | — | if set, require `Authorization: Bearer <key>` |
 | `BLLM_CORS_ORIGINS` | `*` | allowed CORS origins (comma-separated); open by default for browser clients |
 | `BLLM_BPU_PRIORITY` | — | set BPU priority at startup |
-| `BLLM_PERF_MODE` | `0` | `1` = poke BPU perf registers inside the container (needs `--privileged`; prefer doing it on the host) |
+| `BLLM_PERF_MODE` | `0` | `1` = write the BPU perf registers inside the container (needs `--privileged`; prefer doing it on the host). Writes on an RDK S100P only; on any other board it skips with a message — on an S600 set the BPU clock governor on the host |
 | `BLLM_PORT` / `BLLM_HOST` | `8866` / `0.0.0.0` | bind |
 
 **Locked-down deploy**: set `BLLM_API_KEY` and narrow `BLLM_CORS_ORIGINS` to your
@@ -400,7 +400,7 @@ change the `-v` mount + `BLLM_MODEL` and rerun.
 
 | Symptom | Cause / fix |
 |---|---|
-| Exits on startup, log shows alloc / segfault | ION carveout not enlarged → run step 1 ① `hb_switch_ion.sh balanced` and **reboot** |
+| Exits on startup, log shows alloc / segfault | ION carveout not enlarged → run step 1 ① `hb_switch_ion.sh balanced` (`bpu_first` for Qwen3.5-4B and 7B) and **reboot**; `bllm-bpu-mem --load <model dir>` measures what a model takes |
 | `docker run` fails on iptables / networking | must use `--network host`; at the daemon level switch to `iptables-legacy` (step 1 ②) |
 | `/dev/bpu` etc. not found | BPU driver not loaded / node names differ; check with `ls /dev/ | grep -E 'bpu|ion'` |
 | Load fails on missing `.so` symbol / GLIBC | board BSP/driver was upgraded and the image's `/usr/hobot/lib` closure no longer matches the ABI → rebuild the image |

@@ -7,6 +7,14 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+### 修复
+- **Docker：两个镜像都钉到 bllm 0.10.3。** 之前还停在 0.10.1，没有 S600 Qwen3.5-4B 包需要的
+  两个修复（0.10.2、0.10.3）。
+- **Docker：`BLLM_PERF_MODE=1` 只在 RDK S100P 上写性能寄存器。** 这两次写入就是 D-Robotics
+  官方 `set_performance_mode.sh` 做的事，而官方脚本先读板子 ID，不是 S100P 就退出；入口脚本
+  原来在任何板子上都写，S600 镜像也一样。现在别的板子上会跳过并打印提示；`BLLM_PERF_REGS`
+  仍可覆盖。部署手册按板子写明了性能模式怎么设——S600 是看 BPU 的调频策略。
+
 ## [0.10.3] — 2026-12-09
 
 RDK S600 上的 Qwen3.5-4B：先聊文字、再发图片，不会再把 BPU 内存用光。`bllm-bpu-mem --load`

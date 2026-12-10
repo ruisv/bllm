@@ -111,7 +111,7 @@ flight at a time (BPU = single prefill/decode graph); requests serialize. Run a
 | `BLLM_CACHE_MAX_MB` | `auto` | prefix-cache budget in MB, or `auto` (40% of `MemAvailable`, 256 MB–4 GB); `0` disables |
 | `BLLM_CACHE_TTL_S` | `1800` | drop a cached prefix unused for this long |
 | `BLLM_CACHE_MAX_ENTRIES` | `64` | entry cap alongside the byte budget |
-| `BLLM_PERF_MODE` | `0` | `1` = poke BPU perf registers (needs `--privileged`; prefer doing it on the host) |
+| `BLLM_PERF_MODE` | `0` | `1` = write the BPU perf registers (needs `--privileged`; prefer doing it on the host). RDK S100P only; other boards skip it with a message |
 | `BLLM_CORS_ORIGINS` | `*` | allowed CORS origins (comma-separated); default open for browser clients |
 | `BLLM_PORT` / `BLLM_HOST` | `8866` / `0.0.0.0` | bind |
 
@@ -195,7 +195,7 @@ For a locked-down deployment, set `BLLM_API_KEY` and narrow `BLLM_CORS_ORIGINS`.
 ## Host prerequisites (once, outside the container)
 
 - **ION carveout**: `sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot`
-  (`bpu_first` for 7B). A boot-time kernel carveout — cannot be set from a container.
+  (`bpu_first` for Qwen3.5-4B and 7B). A boot-time kernel carveout — cannot be set from a container.
 - **Docker**: if the daemon fails on `iptables (nf_tables)`, switch to the legacy
   backend: `sudo update-alternatives --set iptables /usr/sbin/iptables-legacy`
   (this kernel only ships the legacy xtables path).
