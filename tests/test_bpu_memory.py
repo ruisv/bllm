@@ -140,13 +140,25 @@ def test_probe_gives_everything_back():
         assert abs(a[k] - b[k]) <= 2 * a["granularity"], k
 
 
+def _script():
+    """The entry script, not `python -m bllm.bpu_mem`: importing bllm loads the runtime, which
+    prints its log levels to stdout, and only the script keeps them out of the JSON. Python
+    puts a script's own directory first on sys.path, so the one in this tree imports the bllm
+    next to it — right when that is the bllm under test, but a source tree without a built
+    extension when testing an installed package. Run the one that matches."""
+    bllm = _bllm()
+    tree = Path(__file__).resolve().parents[1] / "python"
+    if tree in Path(bllm.__file__).resolve().parents:
+        return tree / "bllm-bpu-mem"
+    installed = Path(sys.prefix) / "bin" / "bllm-bpu-mem"
+    if not installed.is_file():
+        pytest.skip(f"bllm is installed ({bllm.__file__}) but {installed} is not")
+    return installed
+
+
 def test_cli_json(tmp_path):
-    _bllm()
     model = os.environ.get("BLLM_TEST_NATIVE_DIR")
-    # The entry script, not `python -m bllm.bpu_mem`: importing bllm loads the runtime, which
-    # prints its log levels to stdout, and only the script keeps them out of the JSON.
-    script = Path(__file__).resolve().parents[1] / "python" / "bllm-bpu-mem"
-    cmd = [sys.executable, str(script), "--json", "--quick"] + ([model] if model else [])
+    cmd = [sys.executable, str(_script()), "--json", "--quick"] + ([model] if model else [])
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     assert p.returncode in (0, 1), p.stderr
     out = json.loads(p.stdout)
@@ -161,12 +173,10 @@ def test_cli_json(tmp_path):
 def test_cli_load_measures_more_than_the_graphs(tmp_path):
     """--load runs the model: what it takes includes the graphs' intermediate memory and
     BLLM's caches, so never less than the .hbm sizes the static check adds up."""
-    _bllm()
     model = os.environ.get("BLLM_TEST_NATIVE_DIR")
     if not model:
         pytest.skip("set BLLM_TEST_NATIVE_DIR")
-    script = Path(__file__).resolve().parents[1] / "python" / "bllm-bpu-mem"
-    p = subprocess.run([sys.executable, str(script), "--json", "--load", model],
+    p = subprocess.run([sys.executable, str(_script()), "--json", "--load", model],
                        capture_output=True, text=True, timeout=600)
     assert p.returncode == 0, p.stderr
     m = json.loads(p.stdout)["model"]
