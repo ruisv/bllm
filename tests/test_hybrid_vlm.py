@@ -66,12 +66,17 @@ def test_image_costs_its_tokens_and_answers(vlm):
 def test_image_changes_the_answer(vlm):
     """The strongest cheap check that pixels reach the decoder: the same question
     with and without the image must not give the same reply. Cosine on the tower
-    output cannot catch a splice that never happened."""
+    output cannot catch a splice that never happened.
+
+    Ask for a description, not a single word: blind, Qwen3.5-0.8B names its main colour
+    "蓝色", and for a blue bus photo so does the sighted model — the same reply for the
+    right reason. A sentence made up without the image never matches one about it."""
+    q = "用一句话描述这张图片。"
     vlm.reset()
     vlm.set_sampling(temp=0.0)
-    without = vlm.chat("用一个词描述你看到的主要颜色。", max_new=16)
+    without = vlm.chat(q, max_new=24)
     vlm.reset()
-    with_image = vlm.chat("用一个词描述你看到的主要颜色。", images=[IMAGE], max_new=16)
+    with_image = vlm.chat(q, images=[IMAGE], max_new=24)
     assert without != with_image
 
 

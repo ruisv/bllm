@@ -9,6 +9,7 @@ the carveout and reset the board. Hence the module-scoped fixture, and hence the
 tests living in their own module: pytest finalises this one before that one starts.
 """
 
+import contextlib
 import gc
 import os
 
@@ -30,6 +31,20 @@ def llm():
     gc.collect()          # release the ION carveout before the next module loads a model
 
 
+@contextlib.contextmanager
+def direct(llm):
+    """Greedy and no thinking, for a test that checks an answer, not a reasoning trace:
+    with thinking on, Qwen3.5-2B spends any short max_new on "Thinking Process:" and
+    never reaches it. Thinking is put back afterwards; sampling stays greedy."""
+    thinking = llm.thinking
+    llm.set_sampling(temp=0.0)
+    llm.set_thinking(False)
+    try:
+        yield llm
+    finally:
+        llm.set_thinking(thinking)
+
+
 def test_chat_and_stream(llm):
     llm.reset()
     assert llm.arch in ("dense", "hybrid")
@@ -43,12 +58,15 @@ def test_chat_and_stream(llm):
 def test_stop_string_trims_reply_and_stream(llm):
     """A stop string ends the turn, and appears in neither the return value nor the
     streamed chunks — its own prefix is held back until it completes."""
-    llm.reset()
     # Count 1..9 on separate lines, then stop at "5". The reply must end before it, and
     # the stop string spans the "\n" / "5" token boundary, so this exercises the holdback.
-    chunks = []
-    reply = llm.chat("从1数到9，每个数字单独一行，只输出数字。", max_new=60,
-                     on_text=chunks.append, stop=["5"])
+    # Greedy, no thinking, and a prompt a small model reads literally: asked to "count
+    # from 1 to 9", Qwen3.5-0.8B writes a Python loop instead, which never prints a "4".
+    with direct(llm):
+        llm.reset()
+        chunks = []
+        reply = llm.chat("按顺序输出数字1到9，每行一个数字，不要输出其他任何内容。", max_new=60,
+                         on_text=chunks.append, stop=["5"])
     assert "5" not in reply, reply
     assert "1" in reply and "4" in reply, reply
     assert "5" not in "".join(chunks), chunks           # nothing past the stop leaked
@@ -283,17 +301,23 @@ def test_perplexity_ranks_coherent_below_scrambled(llm):
 
 
 def test_multi_turn_recalls_context(llm):
-    llm.reset()
-    llm.chat("请记住数字 4271。", max_new=24)
-    assert "4271" in llm.chat("刚才让你记的数字是多少？", max_new=24)
+    with direct(llm):
+        llm.reset()
+        llm.chat("请记住数字 4271。", max_new=24)
+        reply = llm.chat("刚才让你记的数字是多少？", max_new=24)
+    assert "4271" in reply, reply
 
 
 def test_context_overflow_raises_rather_than_degrading(llm):
     """Rolling past cache_len evicts the earliest tokens — which act as attention
     sinks — and turns these full-attention models into gibberish. So the engine
-    refuses. This pins behaviour, not performance."""
+    refuses. This pins behaviour, not performance.
+
+    Sized from the session's own window: a fixed 400 repeats was 4800 tokens with the
+    Qwen2.5 vocabulary but is 3600 with Qwen3.5's, which fits a 4k window."""
     llm.reset()
-    huge = "北京是中国的首都，上海是最大的城市。" * 400
+    unit = "北京是中国的首都，上海是最大的城市。"
+    huge = unit * (llm.context_left // len(llm.encode(unit)) + 50)
     with pytest.raises(RuntimeError, match="context overflow"):
         llm.chat(huge, max_new=4)
     llm.reset()
