@@ -279,6 +279,12 @@ each repo has a folder per board (`s100p/` for an RDK S100P, `s100/` for an RDK 
 hf download ruisv/bllm-qwen3.5-2b --include "s100p/ctx512/*" --local-dir bllm-qwen3.5-2b
 ```
 
+In 2026-12 the `s100p/` and `s100/` packages put the decode and the prefill graph into one
+`model.hbm`, sharing one copy of the weights. An image+text session takes **1.8 GiB** of BPU memory
+instead of 2.5 (0.8B), **3.6** instead of 5.4 (2B) and **6.7** instead of 10.7 (4B, all ctx4k), and
+loads faster; the output is byte-identical. If you have a package already, `hf download` it again
+and delete the old `model_prefill.hbm`. An older bllm loads the new packages too.
+
 Conversion methodology, acceptance protocol, and every rejected build are in
 [bllm-model-zoo](https://github.com/ruisv/bllm-model-zoo).
 
@@ -690,6 +696,7 @@ BLLM brings a faster kernel and switches it on by itself, for the packages you a
 |---|---|---|---|
 | Qwen3.5-0.8B ctx4096 | S100P | 6.18 s | **4.00 s** (1.55x) |
 | Qwen3.5-2B ctx4096 | S100P | 6.86 s | **4.58 s** (1.50x) |
+| Qwen3.5-4B ctx4096 | S100P | 14.94 s | **9.03 s** (1.65x) |
 | Qwen3.5-4B ctx4096 | S600 | 14.58 s | **7.88 s** (1.85x) |
 
 ## Supported models

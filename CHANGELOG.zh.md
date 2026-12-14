@@ -7,6 +7,11 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+### 变更
+- **Hugging Face 上的 Qwen3.5 包（`s100p/`、`s100/`）：decode 图和 prefill 图合成一个 `model.hbm`**，
+  共用一份权重。图文会话占的 BPU 内存少 29%–41%（4B ctx4k 从 10.7 降到 6.7 GiB），加载时间短 23%–42%，
+  输出与原来逐字节相同。`model_prefill.hbm` 不再需要，任何能跑旧包的 bllm 都能跑新包。`s600/` 没有变。
+
 ## [0.11.0] — 2026-12-14
 
 Qwen3.5 的首字延迟快 1.5–1.85 倍，升级即生效：不用改代码、模型包或配置。

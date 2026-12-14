@@ -251,6 +251,11 @@ Hugging Face，附带完整验收数据的 model card；仓库里按板子分目
 hf download ruisv/bllm-qwen3.5-2b --include "s100p/ctx512/*" --local-dir bllm-qwen3.5-2b
 ```
 
+`s100p/` 和 `s100/` 的包在 2026-12 把 decode 图和 prefill 图合成了一个 `model.hbm`，两张图共用一份
+权重：图文会话占的 BPU 内存，0.8B 从 2.5 降到 **1.8 GiB**，2B 从 5.4 降到 **3.6 GiB**，4B 从 10.7 降到
+**6.7 GiB**（ctx4k），加载也更快，输出与原来逐字节相同。已经下载过的，重新 `hf download` 一次，再删掉旧的
+`model_prefill.hbm`；老版本 bllm 也能加载新包。
+
 转换方法论、验收协议、被拒绝的构建版本见
 [bllm-model-zoo](https://github.com/ruisv/bllm-model-zoo)。
 
@@ -615,6 +620,7 @@ token 一步一步喂**，每一步都要把整个模型的权重从内存读一
 |---|---|---|---|
 | Qwen3.5-0.8B ctx4096 | S100P | 6.18 s | **4.00 s**（1.55×） |
 | Qwen3.5-2B ctx4096 | S100P | 6.86 s | **4.58 s**（1.50×） |
+| Qwen3.5-4B ctx4096 | S100P | 14.94 s | **9.03 s**（1.65×） |
 | Qwen3.5-4B ctx4096 | S600 | 14.58 s | **7.88 s**（1.85×） |
 
 ## 支持的模型

@@ -120,7 +120,7 @@ bllm::ModelConfig cfg = bllm::loadModelConfig("/models/qwen3.5-2b");
 | `embed` | host-side embedding table (needed by hybrid and omni). |
 | `visual` / `audio` / `mel_filters` | vision tower / audio tower / mel filters (multimodal). |
 | `graph` | graph name inside the `.hbm` (hybrid; defaults to `"qwen35"`). |
-| `hbm_prefill` | optional `seq_len=N` chunked prefill graph. **Its absence is not an error** — the engine falls back to token-by-token ingestion. |
+| `hbm_prefill` | optional: the `.hbm` holding the `seq_len=N` chunked prefill graph, when it is a file of its own. The graph may also be inside `hbm` (named `<graph>_prefill`), and then this is left out; two graphs linked into one file store and load their weights once. **Having neither is not an error** — the engine falls back to token-by-token ingestion. |
 | `prefill_pads` | optional (hybrid), default `false`: the prefill graph gates pad rows (a graph built with tail padding), so a prompt tail can be one padded prefill. Such a graph has exactly the I/O of one that does not — which is why older runtimes still run it — so only the package can declare it; switched on for a graph that does not gate pads it is wrong, not merely slow. |
 | `prefill_min_tail` | optional (hybrid): the shortest prompt tail padded through one prefill run; shorter tails are decode-stepped. Only meaningful for a prefill graph that takes pads; defaults to the engine's 7 (measured on 0.8B). |
 | `eos` | stop-token ids. |

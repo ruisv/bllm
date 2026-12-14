@@ -110,7 +110,7 @@ bllm::ModelConfig cfg = bllm::loadModelConfig("/models/qwen3.5-2b");
 | `embed` | 宿主侧嵌入表（hybrid 与 omni 需要）。 |
 | `visual` / `audio` / `mel_filters` | 视觉塔 / 音频塔 / mel 滤波器（多模态）。 |
 | `graph` | `.hbm` 内部的图名（hybrid，默认 `"qwen35"`）。 |
-| `hbm_prefill` | 可选的 `seq_len=N` 分块 prefill 图。**缺失不是错误** —— 引擎会退回逐 token 摄入。 |
+| `hbm_prefill` | 可选：`seq_len=N` 分块 prefill 图单独放在哪个 `.hbm` 里。图也可以就在 `hbm` 里（图名为 `<graph>_prefill`），这时不写本字段；两张图链成一个文件时权重只存、只加载一份。**两处都没有也不是错误** —— 引擎会退回逐 token 摄入。 |
 | `prefill_pads` | 可选（hybrid），默认 `false`：prefill 图会屏蔽补齐行（按尾部补齐编出来的图），提示尾部可以补齐后一次 prefill。这种图的输入输出与普通 prefill 图完全一样（所以旧版运行时照常能用），只能由包来声明；对不屏蔽补齐行的图打开会算错，不只是变慢。 |
 | `prefill_min_tail` | 可选（hybrid）：提示尾部至少多少个 token 才补齐走一次 prefill，更短的逐 token 走 decode。只对能处理补齐块的 prefill 图有效；缺省用引擎默认值 7（0.8B 实测）。 |
 | `eos` | 停止 token id 列表。 |

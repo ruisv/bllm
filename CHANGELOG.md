@@ -8,6 +8,13 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- **Qwen3.5 packages on Hugging Face (`s100p/`, `s100/`): the decode and prefill graphs are one
+  `model.hbm`**, sharing one copy of the weights. An image+text session takes 29–41% less BPU
+  memory (4B ctx4k: 6.7 GiB instead of 10.7) and 23–42% less time to load; the output is
+  byte-identical. `model_prefill.hbm` is no longer needed, and any bllm that ran the old packages
+  runs these. `s600/` is unchanged.
+
 ## [0.11.0] — 2026-12-14
 
 Qwen3.5 answers 1.5–1.85x sooner, by upgrading alone: no change to code, model packages or
