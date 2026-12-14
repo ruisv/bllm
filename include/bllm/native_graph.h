@@ -71,6 +71,11 @@ inline int16_t quantS16Div(float v, float scale) {
   return (int16_t)q;
 }
 
+// hbDNNInitializeFromFiles, with BLLM's CPU kernels switched on first (enableCpuOps()). Every
+// model BLLM loads goes through here.
+int32_t loadHbmFiles(hbDNNPackedHandle_t* out, const char** files, int32_t count);
+std::string cpuOpsStatus();   // RuntimeInfo::cpu_ops
+
 // Owns an hbDNN packed handle for the lifetime of whoever holds it.
 //
 // Every model class here loads its .hbm in the constructor and then keeps

@@ -6,7 +6,7 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](python/CMakeLists.txt)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#1-install-one-minute)
-[![Version](https://img.shields.io/badge/version-0.10.3-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.11.0-informational.svg)](CHANGELOG.md)
 
 [简体中文](README.md) | **English**
 
@@ -680,6 +680,18 @@ new packages exactly as it ran the old ones (just without the speed-up), and the
 steps the tail of an old package. The image TTFTs above were measured before this; the question
 text after an image gains the same way.
 
+**Time to first token on long prompts (0.11.0).** The prefill graph leaves hundreds of small
+matrix products per chunk on the CPU, which the hobot runtime computes on one core. From 0.11.0
+BLLM brings a faster kernel and switches it on by itself, for the packages you already have too;
+`bllm.runtime_info()["cpu_ops"]` says whether it is in use. Greedy, 48-token replies, prompts of
+400–800 tokens:
+
+| model | board | 0.10.3 | 0.11.0 |
+|---|---|---|---|
+| Qwen3.5-0.8B ctx4096 | S100P | 6.18 s | **4.00 s** (1.55x) |
+| Qwen3.5-2B ctx4096 | S100P | 6.86 s | **4.58 s** (1.50x) |
+| Qwen3.5-4B ctx4096 | S600 | 14.58 s | **7.88 s** (1.85x) |
+
 ## Supported models
 
 These run through one config-free path (auto model-type, auto chat template, per-model
@@ -769,6 +781,14 @@ target_link_libraries(app PRIVATE bllm::native)
 
 In Python, `import bllm` works whether or not the extension is built;
 `bllm.available_backends()` returns `("native",)` or `()`.
+
+The CPU kernels that shorten Qwen3.5's time to first token (`libbllm_cpu_ops.so`) come built in
+the conda package. Building them yourself takes the hobot kernel headers (`ude/`, `hbtl/`), which
+the board image does not have; they are in the OpenExplorer toolchain's
+`hbdk4_runtime_aarch64_unknown_linux_gnu_nash` wheel. Unpack it and configure with
+`-DBLLM_HBTL_INCLUDE_DIR=<.../include>`. Without the headers everything else builds as usual, and
+`BLLM_CPU_OPS_LIB=<path>/libbllm_cpu_ops.so` in the environment points a source build at the
+conda package's copy.
 
 ## Documentation
 

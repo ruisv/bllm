@@ -52,7 +52,20 @@ copy a process actually loaded:
 const bllm::RuntimeInfo r = bllm::runtimeInfo();
 // r.dnn_version, r.ucp_version, r.soc_name ("D-Robotics RDK S100P V1P0"), and
 // r.dnn_library — the file libdnn was resolved from, normally under /usr/hobot/lib
+// r.cpu_ops — BLLM's CPU kernels: "on" after a model is loaded, or "off: <why>"
 ```
+
+`cpu_ops` is about `libbllm_cpu_ops.so`, a faster kernel for the matrix products the Qwen3.5
+prefill graphs leave on the CPU. BLLM switches it on before it loads its first model. The hobot
+runtime picks its kernels up once per process, at the first model load, so in a program where
+another library loads a model first, call this before it does:
+
+```cpp
+bllm::enableCpuOps();
+```
+
+`BLLM_CPU_OPS=0` in the environment keeps the runtime's own kernels, `BLLM_CPU_OPS_THREADS=n`
+sets the CPU cores used. On a hobot runtime it was not tested with, it stays off.
 
 And how much BPU memory is free right now. A graph's weights load as one allocation, so the
 largest free block caps any one `.hbm`, and the total caps all of a model's graphs together:

@@ -1,5 +1,7 @@
 #include "bllm/runtime.h"
 
+#include "bllm/native_graph.h"
+
 #include <dlfcn.h>
 
 #include <cstdio>
@@ -93,6 +95,7 @@ RuntimeInfo runtimeInfo() {
   if (dladdr(reinterpret_cast<void*>(&hbDNNGetVersion), &dl) != 0) {
     info.dnn_library = orEmpty(dl.dli_fname);
   }
+  info.cpu_ops = native_detail::cpuOpsStatus();
   return info;
 }
 

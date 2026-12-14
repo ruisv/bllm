@@ -32,6 +32,10 @@ NB_MODULE(_bllm_native, m) {
 
   m.attr("SEED_RANDOM") = bllm::kSeedRandom;
 
+  // At import and not only at BLLM's first model load: a program that also runs vision
+  // models may well load those first, and the runtime picks its kernels up only once.
+  bllm::enableCpuOps();
+
   m.def(
       "runtime_info",
       []() {
@@ -41,10 +45,12 @@ NB_MODULE(_bllm_native, m) {
         d["ucp_version"] = r.ucp_version;
         d["soc_name"] = r.soc_name;
         d["dnn_library"] = r.dnn_library;
+        d["cpu_ops"] = r.cpu_ops;
         return d;
       },
-      "The hobot runtime this process loaded: dnn_version, ucp_version, soc_name, and "
-      "dnn_library (the file libdnn was resolved from; normally under /usr/hobot/lib).");
+      "The hobot runtime this process loaded: dnn_version, ucp_version, soc_name, "
+      "dnn_library (the file libdnn was resolved from; normally under /usr/hobot/lib) and "
+      "cpu_ops (\"on\", or \"off: <why>\").");
 
   m.def(
       "bpu_memory",

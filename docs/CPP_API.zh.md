@@ -47,7 +47,19 @@ hobot 运行时**不随 BLLM 分发**：`libbllm` 链接板子系统镜像里的
 const bllm::RuntimeInfo r = bllm::runtimeInfo();
 // r.dnn_version、r.ucp_version、r.soc_name（"D-Robotics RDK S100P V1P0"），以及
 // r.dnn_library —— libdnn 是从哪个文件解析来的，通常位于 /usr/hobot/lib 下
+// r.cpu_ops —— BLLM 自己的 CPU 算子：加载模型之后是 "on"，否则是 "off: <原因>"
 ```
+
+`cpu_ops` 说的是 `libbllm_cpu_ops.so`：Qwen3.5 的 prefill 图里有一批矩阵乘要在 CPU 上算，它提供
+更快的算子。BLLM 在加载第一个模型之前会自动启用它。hobot 运行时每个进程只在第一次加载模型时
+装载一次算子，所以如果程序里有别的库先加载模型，请在那之前调用：
+
+```cpp
+bllm::enableCpuOps();
+```
+
+环境变量 `BLLM_CPU_OPS=0` 用回运行时自己的算子，`BLLM_CPU_OPS_THREADS=n` 指定用几个 CPU 核。
+在没有测试过的 hobot 运行时上它不会启用。
 
 以及现在还有多少空闲的 BPU 内存。一张图的权重是一次性整块分配的，所以最大空闲块决定了单个
 `.hbm` 最大能多大，总量决定了一个模型的所有图加起来能不能放下：

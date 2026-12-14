@@ -8,8 +8,38 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-14
+
+Qwen3.5 answers 1.5–1.85x sooner, by upgrading alone: no change to code, model packages or
+configuration.
+
+### Added
+- **CPU kernels for Qwen3.5 (`libbllm_cpu_ops.so`), in the conda package and on by default.** The
+  prefill graphs leave hundreds of small matrix products per 32 tokens on the CPU, and the hobot
+  runtime computes them on one core, which takes about as long as all the BPU work. Before it
+  loads its first model, BLLM now has the runtime use its own NEON kernel instead, on two cores
+  (four on an S600):
+
+  | model | board | time to first token, 400–800 token prompts |
+  |---|---|---|
+  | Qwen3.5-0.8B | S100P | 6.18 s → **4.00 s** |
+  | Qwen3.5-2B | S100P | 6.86 s → **4.58 s** |
+  | Qwen3.5-4B | S600 | 14.58 s → **7.88 s** |
+
+  Accuracy is unchanged: over 16 prompts per model every first token is the same, and measured
+  against stepping the prompt through the decode graph, the old and new kernels are equally close.
+  Of the 48 greedy 48-token replies 41 are identical; the rest take another wording part-way, from
+  rounding.
+- **`bllm.runtime_info()["cpu_ops"]`** (`RuntimeInfo::cpu_ops` in C++): `"on"`, or `"off: <why>"`.
+  They are enabled on the HBRT 4.7 hobot runtime (RDK S100 / S100P OS 4.0.5, S600 OS 5.1); on any
+  other the runtime's own kernels stay in use. `BLLM_CPU_OPS=0` switches them off,
+  `BLLM_CPU_OPS_THREADS=n` sets the cores.
+- **`bllm::enableCpuOps()` in C++.** The runtime picks its kernels up once per process, at the
+  first model load, so a program in which another library loads a model first calls this before
+  it does. In Python, `import bllm` has done so.
+
 ### Fixed
-- **Docker: both images pin bllm 0.10.3.** They were still at 0.10.1, without the two
+- **Docker: both images pin bllm 0.11.0.** They were still at 0.10.1, without the two
   fixes the S600 Qwen3.5-4B package needs (0.10.2, 0.10.3).
 - **Docker: `BLLM_PERF_MODE=1` writes the performance registers on an RDK S100P only.** The
   two writes are what D-Robotics' `set_performance_mode.sh` does, and that script reads the

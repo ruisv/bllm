@@ -6,7 +6,7 @@
 [![C++](https://img.shields.io/badge/C%2B%2B-17-00599C.svg)](CMakeLists.txt)
 [![Python](https://img.shields.io/badge/python-3.9%E2%80%933.14-3776AB.svg)](python/CMakeLists.txt)
 [![Platform](https://img.shields.io/badge/platform-RDK%20S100%20%2F%20S100P%20%2F%20S600%20(aarch64)-0A7BBB.svg)](#快速上手)
-[![Version](https://img.shields.io/badge/version-0.10.3-informational.svg)](CHANGELOG.zh.md)
+[![Version](https://img.shields.io/badge/version-0.11.0-informational.svg)](CHANGELOG.zh.md)
 
 **简体中文** | [English](README.en.md)
 
@@ -607,6 +607,16 @@ token 一步一步喂**，每一步都要把整个模型的权重从内存读一
 旧版 bllm 加载新包行为与以前完全一样（只是没有提速）；旧包配新版 bllm 也照旧逐 token。
 上面图像那几行首字延迟测于这之前，图后问题文字的尾部同样受益。
 
+**长提示的首字延迟（0.11.0）**。prefill 图每块有几百个小矩阵乘留在 CPU 上，hobot 运行时只用一个核
+算它们。0.11.0 起 BLLM 自带更快的算子并自动启用，老的模型包也一样受益；`bllm.runtime_info()["cpu_ops"]`
+显示是否生效。贪心、48 token 回答，400–800 token 的提示：
+
+| 模型 | 板子 | 0.10.3 | 0.11.0 |
+|---|---|---|---|
+| Qwen3.5-0.8B ctx4096 | S100P | 6.18 s | **4.00 s**（1.55×） |
+| Qwen3.5-2B ctx4096 | S100P | 6.86 s | **4.58 s**（1.50×） |
+| Qwen3.5-4B ctx4096 | S600 | 14.58 s | **7.88 s**（1.85×） |
+
 ## 支持的模型
 
 下列模型走同一条免配置路径（自动识别类型、发现对话模板、处理各家差异如 int8 KV），
@@ -680,6 +690,12 @@ target_link_libraries(app PRIVATE bllm::native)
 ```
 
 Python 里 `import bllm` 在有无扩展时都能导入；`bllm.available_backends()` 返回 `("native",)` 或 `()`。
+
+加快 Qwen3.5 首字延迟的 CPU 算子（`libbllm_cpu_ops.so`）在 conda 包里是编好的。自己编它需要 hobot
+的算子头文件（`ude/`、`hbtl/`），板子镜像里没有，在 OpenExplorer 工具链的
+`hbdk4_runtime_aarch64_unknown_linux_gnu_nash` wheel 里：解包后用
+`-DBLLM_HBTL_INCLUDE_DIR=<…/include>` 配置 CMake。没有这些头文件时其余部分照常编译；也可以用环境变量
+`BLLM_CPU_OPS_LIB=<路径>/libbllm_cpu_ops.so` 指向 conda 包里的那一份。
 
 ## 文档
 

@@ -31,6 +31,7 @@ include/bllm/, src/   the native runtime (header-heavy engines + model.json pars
   native_llm.h           unified string-in/out session (tokenizer + ChatML + streaming)
   native_sampler.h       sampling (temp / top-k/p / min-p / typ-p / penalties)
   model_config.h         the model.json manifest
+src/cpu_ops/   libbllm_cpu_ops.so: CPU kernels the hobot runtime loads (see README, build from source)
 python/        nanobind bindings + the pure-Python `bllm` package
 examples/      standalone C++ programs (bllm_chat_native, bllm_vlm_native, …)
 tests/         pytest + off-board C++ tests

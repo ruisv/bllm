@@ -77,7 +77,8 @@ class NativeEngine {
                         const char* prefill_name = "prefill",
                         const char* decode_name = "decode") {
     const char* files[] = {hbm.c_str()};
-    BLLM_NATIVE_CK(hbDNNInitializeFromFiles(&packed_, files, 1));
+    native_detail::check(native_detail::loadHbmFiles(&packed_, files, 1),
+                         "hbDNNInitializeFromFiles");
     // Fail with a HINT, not a cryptic "Model not exists: prefill". The most common
     // mistake is pointing this DENSE engine at a HYBRID (Qwen3.5 Gated-DeltaNet/SSM)
     // .hbm, whose graph is named "qwen35" (no prefill/decode) and which also needs a

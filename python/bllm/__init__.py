@@ -26,7 +26,7 @@ from typing import Callable, Iterator, Optional
 
 # The native engine + unified NativeSession need only the hobot runtime + the C++
 # tokenizer. The extension is absent on a dev host, so import it tolerantly.
-__version__ = "0.10.3"   # keep in sync with CMakeLists.txt project(... VERSION ...)
+__version__ = "0.11.0"   # keep in sync with CMakeLists.txt project(... VERSION ...)
 try:
     from ._bllm_native import (  # noqa: F401
         NativeEngine,
@@ -943,9 +943,11 @@ def runtime_info() -> "dict[str, str]":
 
     BLLM links against the hobot SDK that ships with the board's OS image rather than
     bundling one, so the runtime always matches the board's firmware. Keys:
-    ``dnn_version``, ``ucp_version``, ``soc_name`` and ``dnn_library`` -- the file libdnn
+    ``dnn_version``, ``ucp_version``, ``soc_name``, ``dnn_library`` -- the file libdnn
     was resolved from, normally under ``/usr/hobot/lib``. A path anywhere else means
-    another copy of the SDK is shadowing the board's; include this dict in bug reports.
+    another copy of the SDK is shadowing the board's. ``cpu_ops`` is ``"on"`` once a model
+    is loaded with BLLM's CPU kernels in use, else ``"off: <why>"``. Include this dict in
+    bug reports.
     """
     if not _HAVE_NATIVE:
         raise RuntimeError("bllm: the native extension is not built here, so no hobot "

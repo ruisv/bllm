@@ -7,8 +7,31 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-14
+
+Qwen3.5 的首字延迟快 1.5–1.85 倍，升级即生效：不用改代码、模型包或配置。
+
+### 新增
+- **Qwen3.5 的 CPU 算子（`libbllm_cpu_ops.so`），随 conda 包安装，自动启用。** prefill 图每 32 个
+  token 有几百个小矩阵乘留在 CPU 上，hobot 运行时只用一个核算它们，花的时间和全部 BPU 部分差不多。
+  现在 BLLM 在加载第一个模型之前让运行时改用自己的 NEON 算子，用两个核（S600 上四个）：
+
+  | 模型 | 板子 | 400–800 token 提示的首字延迟 |
+  |---|---|---|
+  | Qwen3.5-0.8B | S100P | 6.18 s → **4.00 s** |
+  | Qwen3.5-2B | S100P | 6.86 s → **4.58 s** |
+  | Qwen3.5-4B | S600 | 14.58 s → **7.88 s** |
+
+  准确度不变：三个模型各 16 条提示，首 token 全部相同；以逐 token 走 decode 图的结果为参考，新旧算子
+  离参考一样远。贪心解码 48 个 token 时，48 条里有 41 条逐字相同，其余在中途因舍入差异换了说法。
+- **`bllm.runtime_info()["cpu_ops"]`**（C++ 为 `RuntimeInfo::cpu_ops`）：`"on"`，或 `"off: <原因>"`。
+  目前只在 HBRT 4.7 的 hobot 运行时上启用（RDK S100 / S100P 系统 4.0.5、S600 系统 5.1），别的版本上
+  自动用回运行时自己的算子。`BLLM_CPU_OPS=0` 关闭，`BLLM_CPU_OPS_THREADS=n` 设核数。
+- **C++ `bllm::enableCpuOps()`**：运行时每个进程只在第一次加载模型时装载一次算子，如果程序里有别的库
+  先加载模型，就在那之前调用它。Python 里 `import bllm` 时已经做了。
+
 ### 修复
-- **Docker：两个镜像都钉到 bllm 0.10.3。** 之前还停在 0.10.1，没有 S600 Qwen3.5-4B 包需要的
+- **Docker：两个镜像都钉到 bllm 0.11.0。** 之前还停在 0.10.1，没有 S600 Qwen3.5-4B 包需要的
   两个修复（0.10.2、0.10.3）。
 - **Docker：`BLLM_PERF_MODE=1` 只在 RDK S100P 上写性能寄存器。** 这两次写入就是 D-Robotics
   官方 `set_performance_mode.sh` 做的事，而官方脚本先读板子 ID，不是 S100P 就退出；入口脚本

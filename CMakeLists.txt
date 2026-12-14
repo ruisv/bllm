@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(bllm LANGUAGES CXX VERSION 0.10.3)
+project(bllm LANGUAGES CXX VERSION 0.11.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,6 +13,8 @@ if(NOT DEFINED CMAKE_POSITION_INDEPENDENT_CODE)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+include(GNUInstallDirs)
 
 option(BLLM_BUILD_EXAMPLES "Build the example programs" ON)
 option(BLLM_BUILD_PYTHON   "Build the nanobind Python bindings" OFF)
@@ -42,11 +44,12 @@ if(Hobot_FOUND)
   if(NOT NLOHMANN_JSON_INCLUDE_DIR)
     message(STATUS "BLLM: nlohmann/json.hpp not found — native backend skipped")
   else()
-    add_library(bllm_native src/model_config.cc src/native_graph.cc src/runtime.cc)
+    add_library(bllm_native src/model_config.cc src/native_graph.cc src/runtime.cc
+                            src/cpu_ops_loader.cc)
     target_include_directories(bllm_native PUBLIC
       $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-    target_include_directories(bllm_native PRIVATE ${NLOHMANN_JSON_INCLUDE_DIR})
+    target_include_directories(bllm_native PRIVATE ${NLOHMANN_JSON_INCLUDE_DIR} src)
     target_link_libraries(bllm_native PUBLIC hobot::dnn)
     # dladdr() for runtimeInfo(); a separate libdl on glibc < 2.34.
     target_link_libraries(bllm_native PRIVATE ${CMAKE_DL_LIBS})
@@ -71,6 +74,43 @@ if(Hobot_FOUND)
   endif()
 endif()
 
+# ── CPU kernels (libbllm_cpu_ops.so) ─────────────────────────────────────────
+# Loaded by the hobot runtime, never linked: see src/cpu_ops/plugin.cc. Building it takes
+# the runtime's kernel headers (ude/, hbtl/), which the board image does not carry — they are
+# in the OpenExplorer hbdk4_runtime_aarch64 wheel, under hbdk4/runtime/.../include. Without
+# them the rest of BLLM builds the same and the runtime's own kernels are used; the conda
+# package ships the library built.
+set(BLLM_HBTL_INCLUDE_DIR "" CACHE PATH "directory holding the hobot kernel headers ude/ and hbtl/")
+if(BLLM_HAVE_NATIVE)
+  find_path(BLLM_HBTL_INCLUDE hbtl/internal/Dispatch/Dispatcher.h
+    HINTS "${BLLM_HBTL_INCLUDE_DIR}" NO_DEFAULT_PATH)
+  find_library(HOBOT_HBTL_LIB NAMES hbtl HINTS "${HOBOT_LIB_DIR}" PATHS "${HOBOT_SYSTEM_LIB_DIR}")
+  if(BLLM_HBTL_INCLUDE AND HOBOT_HBTL_LIB)
+    find_package(Threads REQUIRED)
+    add_library(bllm_cpu_ops MODULE src/cpu_ops/plugin.cc)
+    target_include_directories(bllm_cpu_ops PRIVATE src)
+    target_include_directories(bllm_cpu_ops SYSTEM PRIVATE "${BLLM_HBTL_INCLUDE}")
+    target_compile_options(bllm_cpu_ops PRIVATE -O3 -march=armv8.2-a -fvisibility=hidden)
+    target_link_libraries(bllm_cpu_ops PRIVATE hobot::dnn "${HOBOT_HBTL_LIB}" Threads::Threads)
+    # now: a symbol this runtime lacks fails the load, which the runtime logs and survives,
+    # instead of the first call. nodelete: its worker threads outlive any dlclose.
+    target_link_options(bllm_cpu_ops PRIVATE -Wl,-z,now -Wl,-z,nodelete -Wl,--no-undefined
+                        -Wl,--allow-shlib-undefined)
+    # where enableCpuOps() looks in the build tree: ../lib from the examples, and beside the
+    # extension module for an in-tree `import bllm`
+    set_target_properties(bllm_cpu_ops PROPERTIES
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+    if(BLLM_BUILD_PYTHON)
+      add_custom_command(TARGET bllm_cpu_ops POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy
+        $<TARGET_FILE:bllm_cpu_ops> "${CMAKE_CURRENT_SOURCE_DIR}/python/bllm/")
+    endif()
+    install(TARGETS bllm_cpu_ops LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    message(STATUS "BLLM: CPU kernels enabled (libbllm_cpu_ops.so)")
+  else()
+    message(STATUS "BLLM: CPU kernels skipped — set -DBLLM_HBTL_INCLUDE_DIR to build them")
+  endif()
+endif()
+
 if(NOT BLLM_HAVE_NATIVE)
   message(WARNING "BLLM: the native backend isn't buildable here — headers only. "
                   "This is expected on a dev host; build on the board.")
@@ -89,7 +129,6 @@ if(BLLM_BUILD_PYTHON)
 endif()
 
 # ── install / export (downstream: find_package(bllm)) ────────────────────────
-include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 set(BLLM_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/bllm)
 

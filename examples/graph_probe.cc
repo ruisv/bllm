@@ -67,7 +67,8 @@ int main(int argc, char** argv) {
 
   hbDNNPackedHandle_t packed = nullptr;
   const char* files[] = {model};
-  BLLM_NATIVE_CK(hbDNNInitializeFromFiles(&packed, files, 1));
+  bllm::native_detail::check(bllm::native_detail::loadHbmFiles(&packed, files, 1),
+                             "hbDNNInitializeFromFiles");
   bllm::native_detail::Graph g;
   g.init(packed, graph);
 

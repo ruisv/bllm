@@ -30,7 +30,7 @@ void PackedHbm::load(const std::vector<std::string>& files) {
   std::vector<const char*> c;
   c.reserve(files.size());
   for (const auto& s : files) c.push_back(s.c_str());
-  BLLM_NATIVE_CK(hbDNNInitializeFromFiles(&h_, c.data(), (int32_t)c.size()));
+  check(loadHbmFiles(&h_, c.data(), (int32_t)c.size()), "hbDNNInitializeFromFiles");
 }
 
 // ---- Mem -------------------------------------------------------------------

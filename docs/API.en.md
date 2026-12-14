@@ -45,9 +45,26 @@ with the board's OS image, so that path is normally under `/usr/hobot/lib`; anyw
 means another copy of the SDK is shadowing the board's, which is invisible from the results
 alone. Include it in bug reports. Raises `RuntimeError` on a dev host with no extension.
 
+`cpu_ops` says whether BLLM's own CPU kernels are in use: `"on"` after a model is loaded, or
+`"off: <why>"`. The Qwen3.5 prefill graphs leave hundreds of small matrix products on the CPU;
+the hobot runtime computes them on one core, BLLM's kernel is faster and uses two (four on an
+S600). There is nothing to configure. They stay off on a hobot runtime they were not tested
+with, where everything works as before with the runtime's own kernels. Two environment
+variables, read when `bllm` is imported:
+
+| variable | effect |
+|---|---|
+| `BLLM_CPU_OPS=0` | use the runtime's own kernels |
+| `BLLM_CPU_OPS_THREADS=n` | CPU cores per matrix product (default 2, or 4 with 12 cores or more; `1` uses the least CPU time) |
+
+The runtime picks its kernels up once per process, at the first model load. In a program that
+also loads vision models, `import bllm` before loading any of them.
+
 ```python
 >>> bllm.runtime_info()["dnn_library"]
 '/usr/hobot/lib/libdnn.so'
+>>> llm = bllm.load("bllm-qwen3.5-2b/s100p/ctx512"); bllm.runtime_info()["cpu_ops"]
+'on'
 ```
 
 ### `bllm.bpu_memory(total=True) -> dict[str, int]`

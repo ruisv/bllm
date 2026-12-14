@@ -40,9 +40,24 @@ llm = bllm.load("Qwen2.5_1.5B.hbm", tokenizer_dir="Qwen2.5_1.5B_config/")
 路径通常位于 `/usr/hobot/lib` 下；在别处就说明另有一份 SDK 挡住了板上的那份，而这单从结果上
 看不出来。提 issue 时请附上它。开发机上没有扩展时抛 `RuntimeError`。
 
+`cpu_ops` 说明是否用上了 BLLM 自己的 CPU 算子：加载模型之后是 `"on"`，否则是 `"off: <原因>"`。
+Qwen3.5 的 prefill 图里有几百个小矩阵乘要在 CPU 上算，hobot 运行时只用一个核算它们；BLLM 的
+算子更快，并且用两个核（S600 上四个）。不需要任何配置。在没有测试过的 hobot 运行时上它不会
+启用，一切照旧用运行时自己的算子。两个环境变量，在 `import bllm` 时读取：
+
+| 变量 | 作用 |
+|---|---|
+| `BLLM_CPU_OPS=0` | 用运行时自己的算子 |
+| `BLLM_CPU_OPS_THREADS=n` | 每个矩阵乘用几个 CPU 核（默认 2，12 核及以上的板子是 4；`1` 最省 CPU 时间） |
+
+运行时每个进程只在第一次加载模型时装载一次算子。如果程序里还要加载视觉模型，请在加载它们
+之前先 `import bllm`。
+
 ```python
 >>> bllm.runtime_info()["dnn_library"]
 '/usr/hobot/lib/libdnn.so'
+>>> llm = bllm.load("bllm-qwen3.5-2b/s100p/ctx512"); bllm.runtime_info()["cpu_ops"]
+'on'
 ```
 
 ### `bllm.bpu_memory(total=True) -> dict[str, int]`
