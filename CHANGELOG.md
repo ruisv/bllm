@@ -8,6 +8,22 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.1] — 2026-12-15
+
+Fixes for 0.11.0's CPU kernels in two uncommon cases; the Qwen3.5 packages on Hugging Face are
+one file now and take about a third less BPU memory.
+
+### Fixed
+- **CPU kernels: a matrix-product layout the kernel does not handle goes back to the runtime's own
+  kernel.** 0.11.0 looked for that kernel where a plugin cannot see it, found nothing, and failed
+  the call. No published model package takes that path, but another model in the same process
+  doing a different matrix product on the CPU (2-D, 4-D, a broadcast batch, a transposed input,
+  f16) would fail. A new on-board test compares each case with the runtime's kernel: those
+  layouts now give bit-identical results, the Qwen3.5 ones differ by about 1e-7.
+- **CPU kernels: after the model load, only our own entry is taken out of
+  `HB_NN_CUSTOM_LIB_PATH`.** 0.11.0 restored the whole variable to what it was before the load,
+  which left behind an entry another library in the process had added meanwhile.
+
 ### Changed
 - **Qwen3.5 packages on Hugging Face (`s100p/`, `s100/`): the decode and prefill graphs are one
   `model.hbm`**, sharing one copy of the weights. An image+text session takes 29–41% less BPU

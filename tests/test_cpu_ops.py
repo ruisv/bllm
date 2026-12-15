@@ -110,6 +110,19 @@ def test_same_result(ours, stock):
     assert worst < 1.0
 
 
+def test_kernel_against_the_runtimes_own():
+    """Every layout the kernel does not handle must reach the runtime's own MatMul; 0.11.0 could
+    not find that kernel and failed such a call (no shipped model hit it)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    exe = os.path.join(root, "build", "cpu_ops_vs_stock")
+    lib = os.path.join(root, "build", "lib", "libbllm_cpu_ops.so")
+    if not (os.path.exists(exe) and os.path.exists(lib)):
+        pytest.skip("cpu_ops_vs_stock is built in the build tree only")
+    p = subprocess.run([exe, lib], capture_output=True, text=True)
+    print(p.stdout)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
 def test_faster(ours, stock):
     if not json.load(open(os.path.join(MODEL, "model.json"))).get("arch") == "hybrid":
         pytest.skip("only the hybrid prefill graphs leave matrix products on the CPU")

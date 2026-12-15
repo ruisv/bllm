@@ -15,13 +15,14 @@
 #include <sched.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #include "cpu_ops/matmul.h"
 #include "cpu_ops/runtime_version.h"
 #include "cpu_ops/worker_pool.h"
-#include "hbtl/internal/Dispatch/Dispatcher.h"
-#include "ude/internal/Dispatcher.h"
+#include "hbtl/internal/Dispatch/SliverC.h"
+#include "hbtl/internal/Dispatch/Ucp.h"
 #include "ude/public/Library.h"
 #include "ude/public/Status.h"
 #include "ude/public/Types.h"
@@ -62,13 +63,27 @@ bool handled(const ude::TensorRef& t) {
          t.stride[1] > 0;
 }
 
+// The runtime's own MatMul: its UCP kernel, else its reference one — the order the runtime
+// picks them in without us. Looked up in the kernel libraries themselves: the runtime keeps
+// its dispatcher out of a plugin's reach (the process-wide one is empty).
+const ude::Kernel* findStockMatMul() {
+  const ude::Kernel* reference = nullptr;
+  for (const ude::UdeLibrary* lib : {hbtl::getUcpHandle(), hbtl::getSliverCHandle()}) {
+    if (lib == nullptr) continue;
+    for (const auto& k : *lib->getKernels()) {
+      if (!k->name || std::strcmp(k->name, "native::MatMul") != 0 || k->outs != 1 || k->ins != 2 ||
+          k->outTypes[0] != ude::Type::tensor || k->inTypes[0] != ude::Type::tensor ||
+          k->inTypes[1] != ude::Type::tensor)
+        continue;
+      if (k->key == ude::DispatchKey::UCP) return k.get();
+      if (k->key == ude::DispatchKey::REFERENCE) reference = k.get();
+    }
+  }
+  return reference;
+}
+
 ude::Status stockMatMul(ude::TensorRef& out, const ude::TensorRef& a, const ude::TensorRef& b) {
-  static ude::Kernel* const stock = [] {
-    ude::Kernel* best = nullptr;
-    for (ude::Kernel* k : hbtl::Dispatcher::singleton()->find("native", "MatMul"))
-      if (k->key != ude::DispatchKey::CUSTOM && k->getInputTypes().size() == 2) best = k;
-    return best;
-  }();
+  static const ude::Kernel* const stock = findStockMatMul();
   if (!stock) return ude::Status::failure(true, "bllm_cpu_ops: the runtime has no MatMul kernel");
   ude::Variable vo(out), va(a), vb(b);
   std::vector<ude::Variable*> stack{&vo, &va, &vb};

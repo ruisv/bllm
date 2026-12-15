@@ -27,8 +27,6 @@ struct CpuOps {
   bool pending = false;      // the variable is set, no model has been loaded since
   std::string library;       // what we asked the runtime to load; empty = nothing
   std::string off;           // why the kernels are not in use
-  bool hadEnv = false;       // the variable as we found it
-  std::string env;
 };
 CpuOps& cpuOps() { static auto* s = new CpuOps; return *s; }
 
@@ -55,9 +53,23 @@ bool isMapped(const std::string& library) {
   return h != nullptr;
 }
 
-void restoreEnv(CpuOps& s) {
-  if (s.hadEnv) setenv(kEnv, s.env.c_str(), 1); else unsetenv(kEnv);
+// Take our entry out of the variable again, and only ours: another library in the process
+// may have added its own since (bcdl does the same), and the user's entries stay as they were.
+void removeOurEntry(CpuOps& s) {
   s.pending = false;
+  const char* cur = std::getenv(kEnv);
+  if (!cur) return;
+  std::string kept, all = cur;
+  bool removed = false;
+  for (size_t p = 0; p <= all.size();) {
+    size_t q = all.find(':', p);
+    if (q == std::string::npos) q = all.size();
+    const std::string part = all.substr(p, q - p);
+    if (!removed && part == s.library) removed = true;
+    else if (!part.empty()) kept += (kept.empty() ? "" : ":") + part;
+    p = q + 1;
+  }
+  if (kept.empty()) unsetenv(kEnv); else setenv(kEnv, kept.c_str(), 1);
 }
 
 }  // namespace
@@ -82,9 +94,7 @@ void enableCpuOps() {
     return;
   }
   const char* old = std::getenv(kEnv);
-  s.hadEnv = old != nullptr;
-  s.env = old ? old : "";
-  setenv(kEnv, (s.env.empty() ? lib : s.env + ":" + lib).c_str(), 1);
+  setenv(kEnv, (old && *old ? std::string(old) + ":" + lib : lib).c_str(), 1);
   s.library = lib;
   s.pending = true;
 }
@@ -100,7 +110,7 @@ int32_t loadHbmFiles(hbDNNPackedHandle_t* out, const char** files, int32_t count
     if (!isMapped(s.library))
       s.off = "another library loaded a model in this process first; call "
               "bllm::enableCpuOps() (Python: import bllm) before it does";
-    restoreEnv(s);
+    removeOurEntry(s);
   }
   return rc;
 }
