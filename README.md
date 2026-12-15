@@ -227,7 +227,7 @@ conda install -c https://mirrors.ruis.ai/conda -c conda-forge bllm
 carveout 不够时运行时会在 alloc 处直接**段错误**：
 
 ```bash
-sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # ≤3B；Qwen3.5-4B 和 7B 用 bpu_first
+sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # S100P 上到 4B 都够（Qwen3.5-4B 要 2026-12 起的包）；S600 的 4B 和 7B 用 bpu_first
 ```
 
 拿不准放不放得下，就运行 `bllm-bpu-mem <模型目录>`：它实测现在空闲的 BPU 内存，再拿模型的每张图

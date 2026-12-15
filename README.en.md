@@ -252,7 +252,7 @@ You also need a **one-time** ION carveout enlargement plus a reboot — model we
 rather than process RSS, and the runtime **segfaults** on alloc if the carveout is too small:
 
 ```bash
-sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # <=3B; bpu_first for Qwen3.5-4B and 7B
+sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # up to 4B on an S100P (Qwen3.5-4B: the 2026-12 packages); bpu_first for 7B and the S600 4B
 ```
 
 Not sure a model fits? `bllm-bpu-mem <model dir>` measures the free BPU memory and checks each

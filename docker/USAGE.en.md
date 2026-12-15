@@ -33,7 +33,7 @@ Run these on the **board**, not inside the container:
 
 ```bash
 # ① Enlarge the ION carveout (required for LLMs, or the runtime segfaults on alloc), then reboot
-sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # balanced for ≤3B; bpu_first for Qwen3.5-4B and 7B
+sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # balanced up to 4B on an S100P (Qwen3.5-4B: the 2026-12 packages); bpu_first for 7B and the S600 4B
 
 # ② If the Docker daemon errors on iptables (nf_tables), switch to legacy
 #    (this kernel ships only the legacy xtables path)
@@ -400,7 +400,7 @@ change the `-v` mount + `BLLM_MODEL` and rerun.
 
 | Symptom | Cause / fix |
 |---|---|
-| Exits on startup, log shows alloc / segfault | ION carveout not enlarged → run step 1 ① `hb_switch_ion.sh balanced` (`bpu_first` for Qwen3.5-4B and 7B) and **reboot**; `bllm-bpu-mem --load <model dir>` measures what a model takes |
+| Exits on startup, log shows alloc / segfault | ION carveout not enlarged → run step 1 ① `hb_switch_ion.sh balanced` (`bpu_first` for 7B and the S600 Qwen3.5-4B) and **reboot**; `bllm-bpu-mem --load <model dir>` measures what a model takes |
 | `docker run` fails on iptables / networking | must use `--network host`; at the daemon level switch to `iptables-legacy` (step 1 ②) |
 | `/dev/bpu` etc. not found | BPU driver not loaded / node names differ; check with `ls /dev/ | grep -E 'bpu|ion'` |
 | Load fails on missing `.so` symbol / GLIBC | board BSP/driver was upgraded and the image's `/usr/hobot/lib` closure no longer matches the ABI → rebuild the image |

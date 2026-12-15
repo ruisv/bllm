@@ -195,7 +195,7 @@ For a locked-down deployment, set `BLLM_API_KEY` and narrow `BLLM_CORS_ORIGINS`.
 ## Host prerequisites (once, outside the container)
 
 - **ION carveout**: `sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot`
-  (`bpu_first` for Qwen3.5-4B and 7B). A boot-time kernel carveout — cannot be set from a container.
+  (`bpu_first` for 7B and the S600 Qwen3.5-4B). A boot-time kernel carveout — cannot be set from a container.
 - **Docker**: if the daemon fails on `iptables (nf_tables)`, switch to the legacy
   backend: `sudo update-alternatives --set iptables /usr/sbin/iptables-legacy`
   (this kernel only ships the legacy xtables path).

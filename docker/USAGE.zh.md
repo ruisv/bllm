@@ -29,7 +29,7 @@
 
 ```bash
 # ① 放大 ION carveout(LLM 必须,否则运行时 alloc 时段错误),之后重启
-sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # ≤3B 用 balanced;Qwen3.5-4B 和 7B 用 bpu_first
+sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot     # S100P 上到 4B 用 balanced(Qwen3.5-4B 要 2026-12 起的包);S600 的 4B 和 7B 用 bpu_first
 
 # ② 若 Docker 守护进程报 iptables(nf_tables)错,切到 legacy(此板内核只有 legacy xtables)
 sudo update-alternatives --set iptables /usr/sbin/iptables-legacy
@@ -357,7 +357,7 @@ docker stats bllm-serve             # 资源占用
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| 启动即退出,日志报 alloc / 段错误 | ION carveout 没放大 → 跑第 1 步 `hb_switch_ion.sh balanced`(Qwen3.5-4B 和 7B 用 `bpu_first`)后**重启**;`bllm-bpu-mem --load <模型目录>` 可实测要多少 |
+| 启动即退出,日志报 alloc / 段错误 | ION carveout 没放大 → 跑第 1 步 `hb_switch_ion.sh balanced`(S600 的 Qwen3.5-4B 和 7B 用 `bpu_first`)后**重启**;`bllm-bpu-mem --load <模型目录>` 可实测要多少 |
 | `docker run` 报 iptables / 网络失败 | 必须 `--network host`;守护进程层面切 `iptables-legacy`(第 1 步 ②) |
 | 找不到 `/dev/bpu` 等设备 | 板上 BPU 驱动没加载 / 节点名不同;`ls /dev/ | grep -E 'bpu|ion'` 核对 |
 | 加载报 `.so` 找不到符号 / GLIBC | 板子 BSP/驱动升级了,镜像里的 `/usr/hobot/lib` 闭包 ABI 不匹配 → 需重新构建镜像 |

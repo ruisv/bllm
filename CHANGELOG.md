@@ -14,6 +14,8 @@ All notable changes to BLLM are documented here. The format follows
   memory (4B ctx4k: 6.7 GiB instead of 10.7) and 23–42% less time to load; the output is
   byte-identical. `model_prefill.hbm` is no longer needed, and any bllm that ran the old packages
   runs these. `s600/` is unchanged.
+  The Qwen3.5-4B S100P packages therefore run image+text in ION `balanced` (6.75 GiB measured)
+  instead of needing `bpu_first`; the ION advice in the docs says so now.
 
 ## [0.11.0] — 2026-12-14
 

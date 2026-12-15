@@ -11,6 +11,8 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 - **Hugging Face 上的 Qwen3.5 包（`s100p/`、`s100/`）：decode 图和 prefill 图合成一个 `model.hbm`**，
   共用一份权重。图文会话占的 BPU 内存少 29%–41%（4B ctx4k 从 10.7 降到 6.7 GiB），加载时间短 23%–42%，
   输出与原来逐字节相同。`model_prefill.hbm` 不再需要，任何能跑旧包的 bllm 都能跑新包。`s600/` 没有变。
+  Qwen3.5-4B 的 S100P 包因此在 ION `balanced` 下就能跑图文（实测 6.75 GiB），不必再切 `bpu_first`；文档里的
+  ION 说明已相应修改。
 
 ## [0.11.0] — 2026-12-14
 

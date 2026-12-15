@@ -17,10 +17,15 @@ conda install -c https://mirrors.ruis.ai/conda -c conda-forge bllm
 
 # Enlarge the ION carveout, then reboot. Model weights live in ION rather than process RSS,
 # and the runtime segfaults on alloc if the carveout is too small — that is not a BLLM bug.
-sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # <=3B; bpu_first for Qwen3.5-4B and 7B
+sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # up to 4B on an S100P (Qwen3.5-4B: the 2026-12 packages); bpu_first for 7B and the S600 4B
 ```
 
 `balanced` reserves ~7.5 GiB, so a 24 GB board reports ~15.5 GiB to the OS — that is expected.
+
+Since 2026-12 the Qwen3.5-4B S100P packages hold the decode and prefill graphs in one file, and
+run image+text in `balanced`: measured, they take 6.75 GiB, with 0.56 GiB left while a robot stack
+that uses BPU memory was running on the same board. Another model on top will not fit; use
+`bpu_first` then. The earlier two-file packages do not load in `balanced`.
 Reclaim it by switching the carveout back and rebooting.
 
 **Whether a model fits: `bllm-bpu-mem`.** The BPU can use only these ION regions, however much

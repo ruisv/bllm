@@ -183,7 +183,7 @@ docker run -d --name bllm-serve --network host --restart unless-stopped \
 ## 主机前提（一次性，在容器外）
 
 - **ION carveout**：`sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot`
-  （Qwen3.5-4B 和 7B 用 `bpu_first`）。这是开机时的内核 carveout —— 在容器里设不了。
+  （S600 的 Qwen3.5-4B 和 7B 用 `bpu_first`）。这是开机时的内核 carveout —— 在容器里设不了。
 - **Docker**：如果守护进程在 `iptables (nf_tables)` 上报错，切到 legacy
   后端：`sudo update-alternatives --set iptables /usr/sbin/iptables-legacy`
   （这个内核只带 legacy xtables 路径）。

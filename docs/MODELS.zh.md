@@ -16,10 +16,14 @@ conda install -c https://mirrors.ruis.ai/conda -c conda-forge bllm
 
 # 扩大 ION carveout，然后重启。模型权重活在 ION 里而不是进程 RSS,
 # carveout 不够时运行时会在 alloc 处直接段错误 —— 这不是 BLLM 的 bug。
-sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # ≤3B；Qwen3.5-4B 和 7B 用 bpu_first
+sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # S100P 上到 4B 都够（Qwen3.5-4B 要 2026-12 起的包）；S600 的 4B 和 7B 用 bpu_first
 ```
 
 `balanced` 会保留约 7.5 GiB，所以 24 GB 的板子对 OS 只显示约 15.5 GiB —— 这是正常的。
+
+Qwen3.5-4B 的 S100P 包从 2026-12 起把 decode 图和 prefill 图合成了一个文件，`balanced` 下能跑图文：
+实测占 6.75 GiB，当时板上还跑着一套占用 BPU 内存的机器人软件，剩余 0.56 GiB。再加载别的模型就放不下了，
+那种情况用 `bpu_first`。之前的两文件版在 `balanced` 下加载不了。
 把 carveout 切回去再重启即可回收。
 
 **放不放得下，用 `bllm-bpu-mem` 量。** BPU 只能用这几块 ION 区域，系统内存剩得再多也用不上；
