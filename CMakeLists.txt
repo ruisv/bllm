@@ -116,6 +116,49 @@ if(BLLM_HAVE_NATIVE)
   endif()
 endif()
 
+# ── bllm::rt — our own BPU graph runtime ────────────────────────────────────
+# Parses `.hbm` files and runs their graphs through libbpu, the board's user-space driver
+# library, with no libdnn / libhbrt4 underneath (include/bllm/rt.h). Its own target: the
+# rest of BLLM does not use it yet. libbpu's header and library ship with the board image.
+option(BLLM_BUILD_RT "Build the bllm::rt BPU runtime and its board tests" ON)
+if(BLLM_BUILD_RT)
+  set(BLLM_BPU_ROOT "/usr/hobot" CACHE PATH "directory holding include/hb_bpu.h and lib/libbpu.so")
+  find_path(BLLM_BPU_INCLUDE hb_bpu.h HINTS "${BLLM_BPU_ROOT}/include")
+  find_library(BLLM_BPU_LIB NAMES bpu HINTS "${BLLM_BPU_ROOT}/lib")
+  if(BLLM_BPU_INCLUDE AND BLLM_BPU_LIB)
+    find_package(Threads REQUIRED)
+    add_library(bllm_rt src/rt/hbm_file.cc src/rt/descriptor.cc src/rt/bpu.cc src/rt/model.cc
+                        src/rt/graph.cc)
+    target_include_directories(bllm_rt PUBLIC
+      $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+    target_include_directories(bllm_rt PRIVATE src)
+    target_include_directories(bllm_rt SYSTEM PRIVATE "${BLLM_BPU_INCLUDE}")
+    target_link_libraries(bllm_rt PUBLIC "${BLLM_BPU_LIB}" Threads::Threads)
+    # The MatMul kernel is the one libbllm_cpu_ops.so carries; compiled the same way, it
+    # gives the same bits, so graphs agree with libdnn + that plugin exactly.
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+      target_compile_options(bllm_rt PRIVATE -O3 -march=armv8.2-a)
+    endif()
+    add_library(bllm::rt ALIAS bllm_rt)
+
+    # the descriptor builder, without a BPU (tests/rt_desc_dump.cc)
+    add_executable(rt_desc_dump tests/rt_desc_dump.cc)
+    target_include_directories(rt_desc_dump PRIVATE src)
+    target_link_libraries(rt_desc_dump PRIVATE bllm_rt)
+    # against libdnn on the board: bit-exactness, timing, soak, priority (tests/rt_compare.cc)
+    if(Hobot_FOUND)
+      add_executable(rt_compare tests/rt_compare.cc)
+      target_include_directories(rt_compare PRIVATE src)   # the module's test hooks
+      target_include_directories(rt_compare SYSTEM PRIVATE "${BLLM_BPU_INCLUDE}")
+      target_link_libraries(rt_compare PRIVATE bllm_rt hobot::dnn)
+    endif()
+    message(STATUS "BLLM: bllm::rt enabled (libbpu: ${BLLM_BPU_LIB})")
+  else()
+    message(STATUS "BLLM: bllm::rt skipped — libbpu not found (set -DBLLM_BPU_ROOT)")
+  endif()
+endif()
+
 if(NOT BLLM_HAVE_NATIVE)
   message(WARNING "BLLM: the native backend isn't buildable here — headers only. "
                   "This is expected on a dev host; build on the board.")
