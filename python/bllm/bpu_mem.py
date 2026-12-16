@@ -141,7 +141,8 @@ def measure_load(path: str) -> dict:
     prefill chunk (with a picture when the model has a vision tower) and decoding a token, so
     the graphs' intermediate memory, allocated on their first run, is counted. A model that
     does not fit fails right here, which answers the question too. Returns {"ok": True,
-    "taken": bytes, "free_after": bytes} or {"ok": False, "error": str}.
+    "taken": bytes, "free_after": bytes, "runtimes": [{path, runtime, reason}]} or
+    {"ok": False, "error": str}; "runtimes" says which BPU runtime ran each graph file.
     """
     import gc
 
@@ -164,12 +165,13 @@ def measure_load(path: str) -> dict:
             session.chat(prompt, max_new=2)
         taken = bpu_memory_of(pid) - before
         free_after = bllm.bpu_memory()["free"]
+        runtimes = bllm.runtime_info()["models"]
     except RuntimeError as e:
         return {"ok": False, "error": str(e)}
     finally:
         del session
         gc.collect()
-    return {"ok": True, "taken": taken, "free_after": free_after}
+    return {"ok": True, "taken": taken, "free_after": free_after, "runtimes": runtimes}
 
 
 def board_name(device_tree: str = "/proc/device-tree") -> str:
@@ -312,6 +314,9 @@ def _print_model(path: str, graphs, result: dict, load) -> None:
     elif load["ok"]:
         print(f"  -> fits: loaded and ran, it took {_gib(load['taken'])}; "
               f"{_gib(load['free_after'])} left free")
+        for r in load.get("runtimes", []):
+            why = f" ({r['reason']})" if r["reason"] else ""
+            print(f"     {Path(r['path']).name} ran on {r['runtime']}{why}")
     else:
         print("  -> does not fit: loading and running it failed")
         print(f"     {load['error']}")

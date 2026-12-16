@@ -1,5 +1,5 @@
 // bllm_selfengine — CLI over bllm::NativeEngine (include/bllm/native_engine.h):
-// drive a compiled `.hbm` directly on the generic hbDNN/hbUCP BPU runtime, with
+// drive a compiled `.hbm` directly on a BPU graph runtime (bpurt or libdnn), with
 // our own KV cache and sampling, WITHOUT libxlm. The engine itself lives in the
 // header so this CLI and the Python binding (python/_bllm_native) share one
 // implementation.
@@ -92,10 +92,10 @@ int main(int argc, char** argv) {
     eng.set_embedder([&table](int id, float* dst) { table->lookup(id, dst); });
   }
   if (!eos_str.empty()) sp.eos = parseIds(eos_str);
-  std::fprintf(stderr, "[selfengine] loaded via hbDNN (libxlm never touched): "
+  std::fprintf(stderr, "[selfengine] loaded on %s (libxlm never touched): "
                "layers=%d kv=%d head_dim=%d cache_len=%d vocab=%d chunk=%d mode=%s\n",
-               eng.n_layers(), eng.n_kv(), eng.head_dim(), eng.cache_len(), eng.vocab(),
-               eng.chunk(),
+               bllm::native_detail::runtimeName(eng.runtime()), eng.n_layers(), eng.n_kv(),
+               eng.head_dim(), eng.cache_len(), eng.vocab(), eng.chunk(),
                eng.input_mode() == bllm::NativeEngine::InputMode::Token ? "token"
                : eng.input_mode() == bllm::NativeEngine::InputMode::Embed ? "embed(omni)"
                                                                            : "embed+pos(llm2)");

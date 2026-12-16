@@ -1,8 +1,9 @@
-// enableCpuOps(): points the hobot runtime at libbllm_cpu_ops.so (src/cpu_ops/plugin.cc).
+// enableCpuOps(): points libdnn at libbllm_cpu_ops.so (src/cpu_ops/plugin.cc). Models on
+// bpurt do not need it: bpurt runs the CPU nodes on kernels of its own.
 //
-// The runtime reads HB_NN_CUSTOM_LIB_PATH (files separated by ':') once, when the first
-// model of the process is loaded. So the variable has to be set before that load and can be
-// put back after it.
+// libdnn reads HB_NN_CUSTOM_LIB_PATH (files separated by ':') once, when the first model of
+// the process is loaded. So the variable has to be set before that load and can be put back
+// after it.
 #include <dlfcn.h>
 #include <hobot/dnn/hb_dnn.h>
 #include <unistd.h>
@@ -120,7 +121,7 @@ std::string cpuOpsStatus() {
   std::lock_guard<std::mutex> l(s.m);
   if (!s.library.empty() && isMapped(s.library)) return "on";
   if (!s.off.empty()) return "off: " + s.off;
-  return "off: no model loaded yet";
+  return "off: no model loaded on libdnn yet";
 }
 
 }  // namespace native_detail

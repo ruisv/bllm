@@ -7,6 +7,7 @@
 // ("Chinese") or a code ("zh"); leave it out (or pass "") and the model names it.
 #include "bllm/audio_io.h"
 #include "bllm/native_asr.h"
+#include "bllm/runtime.h"
 
 #include <cstdio>
 #include <iostream>
@@ -19,6 +20,7 @@ int main(int argc, char** argv) {
   }
   try {
     bllm::NativeAsr asr(argv[1]);
+    std::fprintf(stderr, "[runtime] %s\n", bllm::runtimeSummary().c_str());
     const bllm::OwnedAudio audio = bllm::loadAudio16k(argv[2]);
     bllm::AsrOptions opt;
     if (argc > 3) opt.language = argv[3];

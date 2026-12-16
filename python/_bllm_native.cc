@@ -1,7 +1,7 @@
-// Python bindings for bllm::NativeEngine — the hbDNN LLM engine that runs a
-// .hbm WITHOUT libxlm. Built as its own module `_bllm_native` linking only the
-// generic hobot runtime (no OE-LLM SDK), so it is independent of the libxlm-based
-// `_bllm` module. Speaks token ids; tokenization stays in Python.
+// Python bindings for bllm::NativeEngine — the LLM engine that runs a .hbm on the BPU
+// WITHOUT libxlm, on bpurt (libdnn for files bpurt refuses). Built as its own module
+// `_bllm_native` linking only those runtimes (no OE-LLM SDK), so it is independent of the
+// libxlm-based `_bllm` module. Speaks token ids; tokenization stays in Python.
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/function.h>
@@ -28,12 +28,12 @@ namespace nb = nanobind;
 using namespace nb::literals;
 
 NB_MODULE(_bllm_native, m) {
-  m.doc() = "BLLM native hbDNN LLM engine (no libxlm)";
+  m.doc() = "BLLM native LLM engine on the BPU (no libxlm)";
 
   m.attr("SEED_RANDOM") = bllm::kSeedRandom;
 
   // At import and not only at BLLM's first model load: a program that also runs vision
-  // models may well load those first, and the runtime picks its kernels up only once.
+  // models on libdnn may well load those first, and libdnn picks its kernels up only once.
   bllm::enableCpuOps();
 
   m.def(
@@ -46,11 +46,23 @@ NB_MODULE(_bllm_native, m) {
         d["soc_name"] = r.soc_name;
         d["dnn_library"] = r.dnn_library;
         d["cpu_ops"] = r.cpu_ops;
+        d["runtime"] = r.runtime;
+        d["bpurt_library"] = r.bpurt_library;
+        nb::list models;
+        for (const auto& x : r.models) {
+          nb::dict e;
+          e["path"] = x.path;
+          e["runtime"] = x.runtime;
+          e["reason"] = x.reason;
+          models.append(e);
+        }
+        d["models"] = models;
         return d;
       },
-      "The hobot runtime this process loaded: dnn_version, ucp_version, soc_name, "
-      "dnn_library (the file libdnn was resolved from; normally under /usr/hobot/lib) and "
-      "cpu_ops (\"on\", or \"off: <why>\").");
+      "The BPU runtimes this process uses: runtime (\"bpurt\", or \"dnn\" with "
+      "BLLM_RUNTIME=dnn), models (every .hbm loaded now: path, runtime, reason it is on "
+      "libdnn), bpurt_library; and libdnn's: dnn_version, ucp_version, soc_name, dnn_library "
+      "(normally under /usr/hobot/lib) and cpu_ops (\"on\", or \"off: <why>\").");
 
   m.def(
       "bpu_memory",
@@ -145,7 +157,7 @@ NB_MODULE(_bllm_native, m) {
 
   nb::class_<bllm::NativeEngine>(m, "NativeEngine")
       .def(nb::init<const std::string&>(), "hbm"_a,
-           "Load a .hbm (prefill+decode) on hbDNN. libxlm is never touched.")
+           "Load a .hbm (prefill+decode) on the BPU. libxlm is never touched.")
       .def("reset", &bllm::NativeEngine::reset, "Clear the conversation KV cache.")
       .def("feed", &bllm::NativeEngine::feed, "ids"_a,
            "Ingest token ids (a prompt or a new turn) into the cache.")
@@ -169,7 +181,11 @@ NB_MODULE(_bllm_native, m) {
       .def_prop_ro("head_dim", &bllm::NativeEngine::head_dim)
       .def_prop_ro("cache_len", &bllm::NativeEngine::cache_len)
       .def_prop_ro("vocab", &bllm::NativeEngine::vocab)
-      .def_prop_ro("position", &bllm::NativeEngine::position);
+      .def_prop_ro("position", &bllm::NativeEngine::position)
+      .def_prop_ro(
+          "runtime",
+          [](bllm::NativeEngine& e) { return bllm::native_detail::runtimeName(e.runtime()); },
+          "The BPU runtime the graphs run on: \"bpurt\" or \"dnn\" (libdnn).");
 
 #ifdef BLLM_HAVE_TOKENIZERS
   // The unified, string-in/out session: load a model DIRECTORY (model.json),

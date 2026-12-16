@@ -11,6 +11,7 @@
 // — nDCG@10 0.8437 vs 0.8469 — while the build with int16 RMSNorm variance collapses to
 // 0.3358. What separates them is the cosine, not the ranking. The real gate is
 #include "bllm/native_embedder.h"
+#include "bllm/runtime.h"
 
 #include <algorithm>
 #include <chrono>
@@ -118,8 +119,9 @@ int main(int argc, char** argv) {
   }
   try {
     bllm::NativeEmbedder emb(model);
-    std::fprintf(stderr, "[%s] dim=%d  max_tokens=%d\n", emb.config().name.c_str(),
-                 emb.dimension(), emb.max_tokens());
+    std::fprintf(stderr, "[%s] dim=%d  max_tokens=%d  runtime: %s\n",
+                 emb.config().name.c_str(), emb.dimension(), emb.max_tokens(),
+                 bllm::runtimeSummary().c_str());
 
     // Batch mode: replay a make_scifact_eval.py id set and dump the vectors, so a real
     // retrieval eval can be scored off-board against the fp32 reference.

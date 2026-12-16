@@ -1,5 +1,5 @@
 // bllm_qwen35 — CLI over bllm::NativeHybridEngine: drive the full Qwen3.5-0.8B
-// hybrid (Gated-DeltaNet + attention) model on hbDNN/hbUCP, in-process, WITHOUT
+// hybrid (Gated-DeltaNet + attention) model on the BPU, in-process, WITHOUT
 // libxlm. Reports decode tok/s (the perf number) and prints generated token ids
 // (decode them with the tokenizer for coherence).
 //
@@ -49,8 +49,9 @@ int main(int argc, char** argv) {
   std::vector<int> eos = parseIds(eos_str);
 
   bllm::NativeHybridEngine eng(hbm, embed, name);
-  std::fprintf(stderr, "[loaded] hidden=%d vocab=%d caches=%d cache_len=%d\n",
-               eng.hidden(), eng.vocab(), eng.n_cache(), eng.cache_len());
+  std::fprintf(stderr, "[loaded] hidden=%d vocab=%d caches=%d cache_len=%d runtime=%s\n",
+               eng.hidden(), eng.vocab(), eng.n_cache(), eng.cache_len(),
+               bllm::native_detail::runtimeName(eng.runtime()));
 
   // Serve mode: keep the model resident, read requests on stdin. Protocol (one
   // line per message): "R" resets the conversation; "M:<n>" sets max-new for the

@@ -136,8 +136,8 @@ class SmolVlaStack {
   // x_t, cond, cos, sin, bias, then 2*layers KV
   static constexpr int kExpertKvBase = 5;
 
-  // The handle has to outlive the graph — hbDNNRelease invalidates the model
-  // handles it produced.
+  // The model has to outlive the graph — releasing it invalidates the graphs made
+  // from it.
   void open(native_detail::PackedHbm& p, native_detail::Graph& g, const char* path,
             const char* name) {
     p.load({path});

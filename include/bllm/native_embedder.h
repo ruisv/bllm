@@ -133,8 +133,7 @@ class NativeEmbedder {
  private:
   void zeroCaches() {
     for (int i = 3; i < g_.inCount(); ++i) {
-      const auto& p = g_.in[i].properties;
-      std::memset(g_.inPtr(i), 0, (size_t)(p.stride[0] * p.validShape.dimensionSize[0]));
+      std::memset(g_.inPtr(i), 0, (size_t)g_.inBytes(i));
       g_.inClean(i);
     }
   }

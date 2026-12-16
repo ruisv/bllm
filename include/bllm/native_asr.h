@@ -89,8 +89,7 @@ class Qwen3AsrTower {
                                " frames -> " + std::to_string(nToken_) +
                                " tokens) does not follow Qwen3-ASR's length formula");
     // The official runtime never masks anything here, not even a partial window.
-    const auto& mp = g_.in[1].properties;
-    std::memset(g_.inPtr(1), 0, (size_t)(mp.stride[0] * mp.validShape.dimensionSize[0]));
+    std::memset(g_.inPtr(1), 0, (size_t)g_.inBytes(1));
     g_.inClean(1);
     window_.assign((size_t)nMel_ * frames_, 0.0f);
   }
@@ -139,8 +138,8 @@ class Qwen3AsrTower {
  private:
   void readRequant(float* dst, int ntok) const {
     const int64_t pitch = g_.outRowPitch(0, hidden_);
-    const auto* base = (const uint8_t*)g_.out[0].sysMem.virAddr;
-    const float ratio = native_detail::Graph::scaleOf(g_.out[0].properties) / target_;
+    const auto* base = (const uint8_t*)g_.outPtr(0);
+    const float ratio = g_.outScale(0) / target_;
     for (int i = 0; i < ntok; ++i) {
       const int16_t* q = (const int16_t*)(base + (int64_t)i * pitch);
       float* d = dst + (size_t)i * hidden_;

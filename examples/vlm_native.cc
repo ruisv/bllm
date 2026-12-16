@@ -13,6 +13,7 @@
 #include "bllm/audio_io.h"
 #include "bllm/image_io.h"
 #include "bllm/native_vlm.h"
+#include "bllm/runtime.h"
 #include "video_io.h"
 
 #include <cstdio>
@@ -63,6 +64,7 @@ int main(int argc, char** argv) {
   try {
     bllm::NativeVlm vlm(model);
     vlm.set_sampling(temp, top_p, top_k, 1.0f, seed);
+    std::fprintf(stderr, "[runtime] %s\n", bllm::runtimeSummary().c_str());
 
     std::vector<bllm::OwnedImage> owned;
     std::vector<bllm::ImageRGB> images;

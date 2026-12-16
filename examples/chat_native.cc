@@ -5,6 +5,7 @@
 //                      [--stop STR ...]   (repeatable; ends the turn on any of them)
 //   commands: /reset  /exit
 #include "bllm/native_llm.h"
+#include "bllm/runtime.h"
 
 #include <cstdio>
 #include <iostream>
@@ -49,6 +50,7 @@ int main(int argc, char** argv) {
   std::fprintf(stderr, "[loaded] %s  arch=%s  backend=native  vocab=%d  (%s)\n",
                c.name.c_str(), c.arch.c_str(), llm.tokenizer().vocab_size(),
                raw ? "raw completion" : "chat");
+  std::fprintf(stderr, "[runtime] %s\n", bllm::runtimeSummary().c_str());
   std::printf("commands: /reset  /exit\n\n");
 
   auto stream = [](const std::string& s) { std::printf("%s", s.c_str()); std::fflush(stdout); };

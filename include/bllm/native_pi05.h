@@ -124,8 +124,8 @@ class Pi05Stack {
   // x_t, cond, bias, rope_cos, rope_sin, then 2*layers KV
   static constexpr int kExpertKvBase = 5;
 
-  // The handle has to outlive the graph — hbDNNRelease invalidates the model
-  // handles it produced — and it has to be released eventually, which a local
+  // The model has to outlive the graph — releasing it invalidates the graphs made
+  // from it — and it has to be released eventually, which a local
   // never did.
   void open(native_detail::PackedHbm& p, native_detail::Graph& g, const char* path,
             const char* name) {

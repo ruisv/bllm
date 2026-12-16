@@ -1,4 +1,4 @@
-// bllm::AudioTower — the Qwen2.5-Omni audio encoder as an ordinary hbDNN graph,
+// bllm::AudioTower — the Qwen2.5-Omni audio encoder as an ordinary BPU graph,
 // plus the Whisper-style log-mel front end it expects.
 //
 // The compiled `Audio.hbm` is STATIC and processes exactly ONE 2-second window:

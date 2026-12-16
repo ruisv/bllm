@@ -1,6 +1,7 @@
 """BLLM — BPU LLM runtime for RDK S100 (Python API).
 
-One runtime: the self-built hbDNN native engine. ``bllm.load(path)`` loads any model — a
+One engine: the self-built native one, on the BPU through bpurt (BLLM's own BPU runtime; the
+vendor's libdnn for any file bpurt refuses). ``bllm.load(path)`` loads any model — a
 native ``model.json`` package, or a bare ``.hbm`` + a tokenizer dir (an OE-LLM package,
 whose manifest is synthesized on the fly) — and hands back a uniform chat/stream session.
 
@@ -24,7 +25,7 @@ import queue
 import threading
 from typing import Callable, Iterator, Optional
 
-# The native engine + unified NativeSession need only the hobot runtime + the C++
+# The native engine + unified NativeSession need only the BPU runtimes + the C++
 # tokenizer. The extension is absent on a dev host, so import it tolerantly.
 __version__ = "0.11.1"   # keep in sync with CMakeLists.txt project(... VERSION ...)
 try:
@@ -938,19 +939,29 @@ def available_backends() -> "tuple[str, ...]":
     return ("native",) if _HAVE_NATIVE else ()
 
 
-def runtime_info() -> "dict[str, str]":
-    """The hobot runtime this process actually loaded.
+def runtime_info() -> dict:
+    """The BPU runtimes this process uses.
 
-    BLLM links against the hobot SDK that ships with the board's OS image rather than
-    bundling one, so the runtime always matches the board's firmware. Keys:
-    ``dnn_version``, ``ucp_version``, ``soc_name``, ``dnn_library`` -- the file libdnn
-    was resolved from, normally under ``/usr/hobot/lib``. A path anywhere else means
-    another copy of the SDK is shadowing the board's. ``cpu_ops`` is ``"on"`` once a model
-    is loaded with BLLM's CPU kernels in use, else ``"off: <why>"``. Include this dict in
-    bug reports.
+    BLLM runs its graphs on bpurt, its own BPU runtime, which reads the ``.hbm`` itself and
+    talks only to the board's driver library. A file bpurt refuses runs on the vendor
+    runtime, libdnn, instead (one line on stderr says why); ``BLLM_RUNTIME=dnn`` in the
+    environment puts every model of the process on libdnn. Keys:
+
+    - ``runtime``: where models load from now on, ``"bpurt"`` or ``"dnn"``.
+    - ``models``: every ``.hbm`` loaded right now, ``[{path, runtime, reason}]``; ``reason``
+      says why a file is on libdnn (``""`` on bpurt).
+    - ``bpurt_library``: the file libbpurt was loaded from.
+    - libdnn's: ``dnn_version``, ``ucp_version``, ``soc_name``, ``dnn_library`` -- the file
+      libdnn was resolved from, normally under ``/usr/hobot/lib``. BLLM links against the
+      hobot SDK that ships with the board's OS image rather than bundling one; a path
+      anywhere else means another copy of the SDK is shadowing the board's.
+    - ``cpu_ops``: BLLM's CPU kernels inside libdnn, ``"on"`` once a model is loaded there
+      with them in use, else ``"off: <why>"``. bpurt has kernels of its own.
+
+    Include this dict in bug reports.
     """
     if not _HAVE_NATIVE:
-        raise RuntimeError("bllm: the native extension is not built here, so no hobot "
+        raise RuntimeError("bllm: the native extension is not built here, so no BPU "
                            "runtime is loaded (build on the board)")
     from ._bllm_native import runtime_info as _runtime_info
     return dict(_runtime_info())

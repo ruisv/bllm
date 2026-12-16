@@ -1,5 +1,5 @@
 // bllm::VisionTower — the Qwen2.5-Omni / Qwen2.5-VL vision encoder as an ordinary
-// hbDNN graph, plus the host-side image preprocessing it expects.
+// BPU graph, plus the host-side image preprocessing it expects.
 //
 // The compiled `Visual.hbm` is STATIC: it takes exactly [n_patch, 3*T*P*P] f32
 // patches and returns [n_patch/merge², hidden] embedding rows. For the shipped
@@ -431,8 +431,8 @@ class VisionTower {
   // Output `idx` (scaled int16) requantised to `target` as set_target_scales describes.
   void readRequant(int idx, float* dst, float target) const {
     const int64_t pitch = g_.outRowPitch(idx, hidden_);
-    const auto* base = (const uint8_t*)g_.out[idx].sysMem.virAddr;
-    const float ratio = native_detail::Graph::scaleOf(g_.out[idx].properties) / target;
+    const auto* base = (const uint8_t*)g_.outPtr(idx);
+    const float ratio = g_.outScale(idx) / target;
     for (int i = 0; i < nToken_; ++i) {
       const int16_t* q = (const int16_t*)(base + (int64_t)i * pitch);
       float* d = dst + (size_t)i * hidden_;

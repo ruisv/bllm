@@ -1,6 +1,7 @@
 // bllm::NativeHybridEngine — the self-built autoregressive engine for HYBRID
 // (Gated-DeltaNet + attention) models like Qwen3.5, driving a single-graph
-// `.hbm` directly on hbDNN/hbUCP, WITHOUT libxlm. Unlike NativeEngine (KV-only
+// `.hbm` directly on a BPU graph runtime (bpurt, or libdnn where bpurt refuses the file; see
+// native_detail::Runtime), WITHOUT libxlm. Unlike NativeEngine (KV-only
 // dual-graph), this drives ONE seq_len==1 decode graph whose I/O is:
 //   inputs : x[1,H] (host-embedded), cos[ROT], sin[ROT], mask[nH,CL], then N
 //            mixed per-layer caches (GDN: state+conv; attn: K+V) as graph tensors
@@ -21,7 +22,7 @@
 #pragma once
 
 #include "bllm/attn_mask.h"       // maskRow / replicateHeadPlanes
-#include "bllm/native_graph.h"    // native_detail::{Mem, check, elemSize, alignUp, kAlign}
+#include "bllm/native_graph.h"    // native_detail::{Graph, Mem, elemSize, alignUp, kAlign}
 #include "bllm/native_sampler.h"  // bllm::Sampler (temperature/top-k/top-p/rep-pen)
 
 #include <chrono>
@@ -56,9 +57,10 @@ class NativeHybridEngine {
   // hbm: the hybrid model; embed_fp16: raw fp16 embedding table [vocab*hidden];
   // model_name: the graph name inside the .hbm (default "qwen35").
   // `hbm_prefill` is optional: the seq_len=N prefill graph, either already linked
-  // into `hbm` as a second graph or shipped as its own file. hbDNN packs several
-  // files into one handle, so loading it separately means an existing decode .hbm
-  // never has to be relinked to gain a prefill graph.
+  // into `hbm` as a second graph or shipped as its own file. Both runtimes load several
+  // files as one model, so loading it separately means an existing decode .hbm never has
+  // to be relinked to gain a prefill graph. The two files are one PackedHbm, and so on one
+  // runtime: the graphs hand the same cache buffers back and forth.
   NativeHybridEngine(const std::string& hbm, const std::string& embed_fp16,
                      const std::string& model_name = "qwen35", double rope_theta = 1e7,
                      const std::string& hbm_prefill = "")
@@ -66,33 +68,30 @@ class NativeHybridEngine {
     std::vector<std::string> files{hbm};
     if (!hbm_prefill.empty()) files.push_back(hbm_prefill);
     packed_.load(files);
-    BLLM_NATIVE_CK(hbDNNGetModelHandle(&h_, packed_, model_name.c_str()));
-    int ic = 0, oc = 0;
-    BLLM_NATIVE_CK(hbDNNGetInputCount(&ic, h_));
-    BLLM_NATIVE_CK(hbDNNGetOutputCount(&oc, h_));
+    g_.init(packed_, model_name.c_str());
+    const int ic = g_.inCount(), oc = g_.outCount();
     if (ic < 5) throw std::runtime_error("[hybrid] unexpected input count");
-    in_.resize(ic); out_.resize(oc);
     nCache_ = ic - kFixedIn;                 // caches after x,cos,sin,mask
     if (oc != 1 + nCache_) throw std::runtime_error("[hybrid] output count != 1 + nCache");
+    const native_detail::Runtime rt = g_.runtime();
 
     // --- inputs ---
-    for (int i = 0; i < ic; ++i) {
-      auto& p = in_[i].properties;
-      BLLM_NATIVE_CK(hbDNNGetInputTensorProperties(&p, h_, i));
-      fixStride(p);
-      inBytes_.push_back(tensorBytes(p));
-    }
-    H_   = dim(in_[0].properties, in_[0].properties.validShape.numDimensions - 1);
-    ROT_ = dim(in_[1].properties, in_[1].properties.validShape.numDimensions - 1);
-    { const auto& ms = in_[3].properties.validShape;
+    for (int i = 0; i < ic; ++i) inBytes_.push_back(g_.inBytes(i));
+    H_   = dim(g_.inProps(0), g_.inShape(0).numDimensions - 1);
+    ROT_ = dim(g_.inProps(1), g_.inShape(1).numDimensions - 1);
+    { const auto& ms = g_.inShape(3);
       nHead_ = ms.dimensionSize[0]; CL_ = ms.dimensionSize[1]; }
     // fixed CPU-written inputs get one buffer each
-    for (int i = 0; i < kFixedIn; ++i) { fixedMem_.emplace_back(); fixedMem_[i].alloc(inBytes_[i]); in_[i].sysMem = fixedMem_[i].m; }
+    for (int i = 0; i < kFixedIn; ++i) {
+      fixedMem_.emplace_back();
+      fixedMem_[i].alloc(g_.inAllocBytes(i), rt);
+      g_.bindIn(i, fixedMem_[i]);
+    }
     // caches: two buffers each (ping-pong), zero-initialised
     bufA_.resize(nCache_); bufB_.resize(nCache_);
     for (int c = 0; c < nCache_; ++c) {
-      uint64_t b = inBytes_[kFixedIn + c];
-      bufA_[c].alloc(b); bufB_[c].alloc(b);
+      const uint64_t b = inBytes_[kFixedIn + c], room = g_.inAllocBytes(kFixedIn + c);
+      bufA_[c].alloc(room, rt); bufB_[c].alloc(room, rt);
       std::memset(bufA_[c].p(), 0, b); bufA_[c].clean();
       std::memset(bufB_[c].p(), 0, b); bufB_[c].clean();
     }
@@ -104,12 +103,12 @@ class NativeHybridEngine {
     // Qwen3.5: attention is 70% of the cache set at ctx2048 and 83% at ctx4096, so
     // trimming it takes a short conversation's snapshot from ~122 MB to ~27 MB.
     //
-    // tensorBytes() is stride[0] * dim[0], so stride[0] is exactly the bytes per
+    // inBytes() is stride[0] * dim[0], so stride[0] is exactly the bytes per
     // position — no padding to reason about. Anything whose leading dimension is not
     // the window is dumped whole.
     kvRow_.assign(nCache_, 0);
     for (int c = 0; c < nCache_; ++c) {
-      const auto& p = in_[kFixedIn + c].properties;
+      const auto& p = g_.inProps(kFixedIn + c);
       const auto& vs = p.validShape;
       if (vs.numDimensions >= 2 && vs.dimensionSize[0] == CL_ &&
           (uint64_t)p.stride[0] * CL_ == inBytes_[kFixedIn + c])
@@ -117,16 +116,13 @@ class NativeHybridEngine {
     }
 
     // --- outputs ---
-    for (int i = 0; i < oc; ++i) {
-      BLLM_NATIVE_CK(hbDNNGetOutputTensorProperties(&out_[i].properties, h_, i));
-    }
-    logitMem_.alloc(out_[0].properties.alignedByteSize);
-    out_[0].sysMem = logitMem_.m;
-    const auto& ls = out_[0].properties.validShape;
+    logitBytes_ = g_.outBytes(0);
+    logitMem_.alloc(logitBytes_, rt);
+    g_.bindOut(0, logitMem_);
+    const auto& ls = g_.outShape(0);
     vocab_ = ls.dimensionSize[ls.numDimensions - 1];
-    logitType_ = out_[0].properties.tensorType;
-    logitScale_ = out_[0].properties.scale.scaleData && out_[0].properties.scale.scaleLen > 0
-                      ? out_[0].properties.scale.scaleData[0] : 1.0f;
+    logitType_ = g_.outType(0);
+    logitScale_ = g_.outScale(0);
 
     // rope inv-freq: inv[i] = theta^(-2i/ROT)
     inv_.resize(ROT_ / 2);
@@ -143,11 +139,19 @@ class NativeHybridEngine {
     attachPrefill(model_name + "_prefill");
     reset();
   }
+  ~NativeHybridEngine() {
+    // The graphs keep their last task handle (libdnn's TaskSlot); release those before
+    // the buffers they ran on — the body runs before members die.
+    pg_.drain();
+    g_.drain();
+  }
   NativeHybridEngine(const NativeHybridEngine&) = delete;
   NativeHybridEngine& operator=(const NativeHybridEngine&) = delete;
 
-  void set_sched(const native_detail::BpuSched& s) { sched_ = s; }
-  const native_detail::BpuSched& sched() const { return sched_; }
+  void set_sched(const native_detail::BpuSched& s) { g_.sched = s; pg_.sched = s; }
+  const native_detail::BpuSched& sched() const { return g_.sched; }
+  // The runtime the decode and prefill graphs run on (always the same one).
+  native_detail::Runtime runtime() const { return g_.runtime(); }
 
   // mrope split across (t,h,w). Text-only models leave this empty and get plain
   // 1-D rope; a VLM build passes the checkpoint's section. Qwen3.5 is INTERLEAVED
@@ -232,7 +236,7 @@ class NativeHybridEngine {
  private:
   void writeState(std::ostream& f) const {
     if (!curLogits_valid_) throw std::runtime_error("[hybrid] no state to save — feed a prompt first");
-    const int32_t logitBytes = (int32_t)out_[0].properties.alignedByteSize;
+    const int32_t logitBytes = (int32_t)logitBytes_;
     // CL_ goes in the header so a blob carries the window it was trimmed against.
     const int32_t hdr[] = {kStateMagic, nCache_, vocab_, P_, logitBytes, CL_, maxPos_};
     f.write((const char*)hdr, sizeof(hdr));
@@ -258,7 +262,7 @@ class NativeHybridEngine {
   void readState(std::istream& f) {
     int32_t hdr[7];
     f.read((char*)hdr, sizeof(hdr));
-    const int32_t logitBytes = (int32_t)out_[0].properties.alignedByteSize;
+    const int32_t logitBytes = (int32_t)logitBytes_;
     if (!f || hdr[0] != kStateMagic || hdr[1] != nCache_ || hdr[2] != vocab_ ||
         hdr[4] != logitBytes || hdr[5] != CL_)
       throw std::runtime_error("[hybrid] state does not match this model");
@@ -413,19 +417,17 @@ class NativeHybridEngine {
     auto* maskBase = reinterpret_cast<uint8_t*>(fixedMem_[3].p());
     int valid = P_ + 1; if (valid > CL_) valid = CL_;
     maskRow(reinterpret_cast<float*>(maskBase), CL_, CL_ - valid, CL_ - 1);
-    replicateHeadPlanes(maskBase, nHead_, in_[3].properties.stride[0], 1, 0, CL_);
+    replicateHeadPlanes(maskBase, nHead_, g_.inStride(3, 0), 1, 0, CL_);
     fixedMem_[3].clean();
     // bind ping-pong caches: cur -> inputs, next -> outputs
     std::vector<Mem>& cur = phase_ ? bufB_ : bufA_;
     std::vector<Mem>& nxt = phase_ ? bufA_ : bufB_;
-    for (int c = 0; c < nCache_; ++c) { in_[kFixedIn + c].sysMem = cur[c].m; out_[1 + c].sysMem = nxt[c].m; }
+    for (int c = 0; c < nCache_; ++c) { g_.bindIn(kFixedIn + c, cur[c]); g_.bindOut(1 + c, nxt[c]); }
     // infer
     const auto tInfer0 = std::chrono::steady_clock::now();
     accPrep_ += std::chrono::duration<double, std::milli>(tInfer0 - tPrep0).count();
-    hbUCPTaskHandle_t task = nullptr;
-    BLLM_NATIVE_CK(hbDNNInferV2(&task, out_.data(), in_.data(), h_));
-    slot_.run(task, sched_);                    // releases the PREVIOUS step's task
-    logitMem_.inval();                          // logits are CPU-read
+    g_.infer();                                 // every output is bound: none invalidated
+    logitMem_.inval();                          // logits are CPU-read; the caches never are
     accInfer_ += std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - tInfer0).count();
     curLogits_ = logitMem_.p(); curLogits_valid_ = true;
@@ -544,92 +546,62 @@ class NativeHybridEngine {
   // model once per token; this consumes N per weight load. Its absence is NOT an
   // error — an older .hbm simply keeps today's chunk=1 behaviour.
   void attachPrefill(const std::string& name) {
-    // Ask what graphs the .hbm actually holds first. Calling GetModelHandle for a
-    // missing graph works (it returns non-zero) but the DNN layer logs it at ERROR
-    // level, so every load of a model without a prefill graph — which is every
-    // model today — printed a red "Model not exists" line that looks like a fault.
-    const char** names = nullptr;
-    int32_t count = 0;
-    if (hbDNNGetModelNameList(&names, &count, packed_) != 0 || !names) { ph_ = nullptr; return; }
-    bool present = false;
-    for (int32_t i = 0; i < count; ++i)
-      if (names[i] && name == names[i]) { present = true; break; }
-    if (!present) { ph_ = nullptr; return; }
-    if (hbDNNGetModelHandle(&ph_, packed_, name.c_str()) != 0) { ph_ = nullptr; return; }
-    int ic = 0, oc = 0;
-    if (hbDNNGetInputCount(&ic, ph_) != 0 || hbDNNGetOutputCount(&oc, ph_) != 0 ||
-        ic != (int)in_.size() || oc != (int)out_.size()) {
-      ph_ = nullptr;                       // shape-incompatible: ignore rather than guess
-      return;
-    }
-    pin_.resize(ic); pout_.resize(oc);
-    for (int i = 0; i < ic; ++i) {
-      auto& p = pin_[i].properties;
-      BLLM_NATIVE_CK(hbDNNGetInputTensorProperties(&p, ph_, i));
-      fixStride(p);
-      pinBytes_.push_back(tensorBytes(p));
-    }
+    // Ask what graphs the model actually holds first. Asking libdnn for a missing graph
+    // works (it returns non-zero) but the DNN layer logs it at ERROR level, so every load
+    // of a model without a prefill graph printed a red "Model not exists" line that looks
+    // like a fault.
+    ph_ = false;
+    if (!packed_.hasGraph(name)) return;
+    native_detail::Graph pg;
+    pg.init(packed_, name.c_str());
+    const int ic = pg.inCount(), oc = pg.outCount();
+    if (ic != g_.inCount() || oc != g_.outCount()) return;   // shape-incompatible: ignore rather than guess
     // x is [N, H]; every cache must match decode's exactly, since the two graphs
     // hand the same buffers back and forth.
-    const auto& xs = pin_[0].properties.validShape;
+    const auto& xs = pg.inShape(0);
     N_ = xs.numDimensions >= 2 ? xs.dimensionSize[xs.numDimensions - 2] : 0;
-    if (N_ < 2 || dim(pin_[0].properties, xs.numDimensions - 1) != H_) { ph_ = nullptr; return; }
+    if (N_ < 2 || dim(pg.inProps(0), xs.numDimensions - 1) != H_) return;
     for (int c = 0; c < nCache_; ++c)
-      if (pinBytes_[kFixedIn + c] != inBytes_[kFixedIn + c]) { ph_ = nullptr; return; }
-    { const auto& ms = pin_[3].properties.validShape;   // mask [1, N, CL] (broadcast over heads)
+      if (pg.inBytes(kFixedIn + c) != inBytes_[kFixedIn + c] ||
+          pg.inAllocBytes(kFixedIn + c) > bufA_[c].size())
+        return;
+    { const auto& ms = pg.inShape(3);   // mask [1, N, CL] (broadcast over heads)
       if (ms.numDimensions != 3 || ms.dimensionSize[0] != nHead_ ||
-          ms.dimensionSize[1] != N_ || ms.dimensionSize[2] != CL_) { ph_ = nullptr; return; } }
-
-    for (int i = 0; i < kFixedIn; ++i) {
-      pFixedMem_.emplace_back();
-      pFixedMem_[i].alloc(pinBytes_[i]);
-      pin_[i].sysMem = pFixedMem_[i].m;
-    }
-    for (int i = 0; i < oc; ++i)
-      BLLM_NATIVE_CK(hbDNNGetOutputTensorProperties(&pout_[i].properties, ph_, i));
-    pLogitMem_.alloc(pout_[0].properties.alignedByteSize);
-    pout_[0].sysMem = pLogitMem_.m;
+          ms.dimensionSize[1] != N_ || ms.dimensionSize[2] != CL_) return; }
     // The prefill graph emits only the LAST row's logits ([1, vocab]) — the other
     // N-1 rows are never read, and materialising them would cost 127 MB of ION at
     // N=128 plus N times the 254 MB lm_head matmul. Accept either shape: take the
     // last row whatever the leading dimension is.
-    { const auto& ls = pout_[0].properties.validShape;
-      pLogitRows_ = ls.numDimensions >= 2 ? ls.dimensionSize[ls.numDimensions - 2] : 1; }
-    pLogitStride_ = pout_[0].properties.stride[pout_[0].properties.validShape.numDimensions - 2];
+    { const auto& ls = pg.outShape(0);
+      pLogitRows_ = ls.numDimensions >= 2 ? ls.dimensionSize[ls.numDimensions - 2] : 1;
+      pLogitStride_ = pg.outStride(0, ls.numDimensions - 2); }
     // One row of prefill logits must fit the decode logit buffer we copy it into.
-    if (pLogitStride_ <= 0 ||
-        (uint64_t)pLogitStride_ > (uint64_t)out_[0].properties.alignedByteSize ||
-        pout_[0].properties.tensorType != logitType_) {
-      ph_ = nullptr;
+    if (pLogitStride_ <= 0 || (uint64_t)pLogitStride_ > logitBytes_ ||
+        pg.outType(0) != logitType_)
       return;
+
+    const native_detail::Runtime rt = g_.runtime();
+    for (int i = 0; i < kFixedIn; ++i) {
+      pFixedMem_.emplace_back();
+      pFixedMem_[i].alloc(pg.inAllocBytes(i), rt);
+      pg.bindIn(i, pFixedMem_[i]);
     }
+    pLogitMem_.alloc(pg.outBytes(0), rt);
+    pg.bindOut(0, pLogitMem_);
+    // libdnn: the previous chunk's task is released while this one runs (TaskSlot), which
+    // hides ~90 ms a chunk on an S600 Qwen3.5-4B prefill (217 BPU segments x 4 cores). But
+    // while that task lives the runtime cannot give its engine to the new one and copies
+    // it, intermediate memory and all: 2.5 GiB there. Where the copy does not fit (that 4B,
+    // text first and then an image) the submit fails; then release first, retry, and keep
+    // doing so.
+    pg.setRetryAfterRelease(true);
+    pg.sched = g_.sched;
+    pg_ = std::move(pg);
+    ph_ = true;
   }
 
   bool padsTail(int tail) const {
     return ph_ && pads_ && tail >= minTail_ && tail < N_ && P_ + N_ <= CL_;
-  }
-
-  // Submit the prefill graph with the inputs bound and wait for it. The previous chunk's
-  // task is released while this one runs (TaskSlot), which hides ~90 ms a chunk on an
-  // S600 Qwen3.5-4B prefill (217 BPU segments x 4 cores). But while that task lives the
-  // runtime cannot give its engine to the new one and copies it, intermediate memory and
-  // all: 2.5 GiB there. Where the copy does not fit (that 4B, text first and then an
-  // image) the submit fails; then release first, retry, and keep doing so.
-  void runPrefill() {
-    if (pDrainFirst_) pslot_.drain();
-    hbUCPTaskHandle_t task = nullptr;
-    BLLM_NATIVE_CK(hbDNNInferV2(&task, pout_.data(), pin_.data(), ph_));
-    try {
-      pslot_.run(task, sched_);
-      return;
-    } catch (const std::runtime_error&) {
-      if (pDrainFirst_ || !pslot_.held()) throw;   // not the copy: nothing to free
-    }
-    pDrainFirst_ = true;
-    pslot_.drain();
-    task = nullptr;
-    BLLM_NATIVE_CK(hbDNNInferV2(&task, pout_.data(), pin_.data(), ph_));
-    pslot_.run(task, sched_);
   }
 
   // One chunk through the prefill graph: `v` real, already-embedded rows (v == N_ for a
@@ -650,9 +622,9 @@ class NativeHybridEngine {
     // dimension up to its alignment, so index by the tensor's own stride rather
     // than assuming rows are tight. (They usually are at these sizes, which is
     // exactly what makes the assumption dangerous to rely on.)
-    const int64_t xStride = rowStride(pin_[0].properties);
-    const int64_t cStride = rowStride(pin_[1].properties);
-    const int64_t sStride = rowStride(pin_[2].properties);
+    const int64_t xStride = rowStride(pg_.inProps(0));
+    const int64_t cStride = rowStride(pg_.inProps(1));
+    const int64_t sStride = rowStride(pg_.inProps(2));
     auto* xBase = reinterpret_cast<uint8_t*>(pFixedMem_[0].p());
     for (int j = 0; j < N_; ++j)
       std::memcpy(xBase + (size_t)j * xStride, rows + (size_t)(j < v ? j : v - 1) * H_,
@@ -692,7 +664,7 @@ class NativeHybridEngine {
     // then copy it to the others. A padded chunk needs nothing different: the graph
     // still rolls by N_, and the pads come after every real query.
     auto* maskBase = reinterpret_cast<uint8_t*>(pFixedMem_[3].p());
-    const auto& mp = pin_[3].properties;                 // [nHead_, N, CL]
+    const auto& mp = pg_.inProps(3);                     // [nHead_, N, CL]
     const int T = P_ + N_;
     const int lo = CL_ - (T < CL_ ? T : CL_);
     for (int j = 0; j < N_; ++j)
@@ -704,10 +676,10 @@ class NativeHybridEngine {
     std::vector<Mem>& cur = phase_ ? bufB_ : bufA_;
     std::vector<Mem>& nxt = phase_ ? bufA_ : bufB_;
     for (int c = 0; c < nCache_; ++c) {
-      pin_[kFixedIn + c].sysMem = cur[c].m;
-      pout_[1 + c].sysMem = nxt[c].m;
+      pg_.bindIn(kFixedIn + c, cur[c]);
+      pg_.bindOut(1 + c, nxt[c]);
     }
-    runPrefill();
+    pg_.infer();                                         // every output is bound
     pLogitMem_.inval();
     // Only the LAST row's logits matter — they seed the next sampled token. Copy
     // them into the decode graph's logit buffer rather than pointing at the prefill
@@ -757,33 +729,20 @@ class NativeHybridEngine {
     return p.stride[p.validShape.numDimensions - 2];
   }
   static int dim(const hbDNNTensorProperties& p, int idx) { return p.validShape.dimensionSize[idx]; }
-  static void fixStride(hbDNNTensorProperties& p) {
-    const int nd = p.validShape.numDimensions;
-    if (nd > 0 && p.stride[nd - 1] == -1) p.stride[nd - 1] = (int64_t)native_detail::elemSize(p.tensorType);
-    for (int d = nd - 2; d >= 0; --d)
-      if (p.stride[d] == -1)
-        p.stride[d] = native_detail::alignUp(p.stride[d + 1] * p.validShape.dimensionSize[d + 1], native_detail::kAlign);
-  }
-  static uint64_t tensorBytes(const hbDNNTensorProperties& p) {
-    const int nd = p.validShape.numDimensions;
-    return nd > 0 ? (uint64_t)(p.stride[0] * p.validShape.dimensionSize[0]) : 0;
-  }
 
-  native_detail::PackedHbm packed_;
-  hbDNNHandle_t h_ = nullptr;
-  std::vector<hbDNNTensor> in_, out_;
+  native_detail::PackedHbm packed_;              // first: released after the graphs
+  native_detail::Graph g_;                       // the decode graph
   std::vector<uint64_t> inBytes_;
-  // optional seq_len=N_ prefill graph; ph_ == nullptr means chunk=1 as before
-  hbDNNHandle_t ph_ = nullptr;
-  std::vector<hbDNNTensor> pin_, pout_;
-  std::vector<uint64_t> pinBytes_;
+  uint64_t logitBytes_ = 0;
+  // optional seq_len=N_ prefill graph; !ph_ means chunk=1 as before
+  native_detail::Graph pg_;
+  bool ph_ = false;
   std::vector<Mem> pFixedMem_;
   Mem pLogitMem_;
   int64_t pLogitStride_ = 0;
   int pLogitRows_ = 1;
   int N_ = 0;
   bool pads_ = false;   // the package declares its prefill graph gates pads (set_prefill_pads)
-  bool pDrainFirst_ = false;   // runPrefill(): no room for a second prefill engine
   // Measured on S100P, Qwen3.5-0.8B ctx4k: a padded chunk costs ~315 ms whatever it holds
   // and a decode step 53 ms, so stepping wins up to 6 tokens (320 ms) and padding from 7.
   // The ratio differs per build (2B/4B: ~5), hence model.json's prefill_min_tail.
@@ -794,7 +753,6 @@ class NativeHybridEngine {
   Mem logitMem_;
   std::vector<__fp16> emb_;
   std::vector<double> inv_;
-  native_detail::BpuSched sched_;
   int H_ = 0, ROT_ = 0, nHead_ = 0, CL_ = 0, nCache_ = 0, vocab_ = 0, logitType_ = 0;
   float logitScale_ = 1.0f;
   double theta_ = 1e7;
@@ -812,9 +770,6 @@ class NativeHybridEngine {
   // mis-position every token after a restore. Old blobs are rejected, not misread.
   HybridStats stats_;
   std::vector<TokenLogprobs> logprobs_;    // last generate()'s, when asked for
-  // Declared last: destroyed first, so each kept task handle is released while
-  // `packed_` (declared first) still holds the model it came from.
-  native_detail::TaskSlot slot_, pslot_;
 };
 
 }  // namespace bllm

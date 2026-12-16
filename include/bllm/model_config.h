@@ -142,10 +142,11 @@ struct ModelConfig {
   bool has_vision() const { return !visual.empty(); }
 };
 
-// Which runtime drives a model.json package. There is only one now — the native hbDNN
-// engine; the libxlm backend was removed after native proved a validated superset (see
-// the design notes, tag v-libxlm-final). A leftover `backend: "libxlm"` in a manifest is
-// a hard error so it's noticed, not silently reinterpreted.
+// Which runtime drives a model.json package. There is only one now — the native engine
+// (on bpurt, or libdnn; see native_detail::Runtime); the libxlm backend was removed after
+// native proved a validated superset (see the design notes, tag v-libxlm-final). A leftover
+// `backend: "libxlm"` in a manifest is a hard error so it's noticed, not silently
+// reinterpreted.
 inline std::string chooseBackend(const ModelConfig& c) {
   if (c.backend == "libxlm")
     throw std::runtime_error("[bllm] model.json requests backend=\"libxlm\", which was "

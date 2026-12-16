@@ -1,4 +1,4 @@
-// bllm_graph_probe — run ANY compiled hbDNN graph from f32 files and dump its
+// bllm_graph_probe — run ANY compiled BPU graph from f32 files and dump its
 // outputs, so a host-side reference can be diffed against the board directly.
 //
 // The vision probe knows a tower's shape conventions and refuses anything else,
@@ -65,14 +65,12 @@ int main(int argc, char** argv) {
   const char* prefix = argOf(argc, argv, "--out-prefix");
   const int repeat = std::atoi(argOf(argc, argv, "--repeat", "1"));
 
-  hbDNNPackedHandle_t packed = nullptr;
-  const char* files[] = {model};
-  bllm::native_detail::check(bllm::native_detail::loadHbmFiles(&packed, files, 1),
-                             "hbDNNInitializeFromFiles");
+  bllm::native_detail::PackedHbm packed({model});
   bllm::native_detail::Graph g;
   g.init(packed, graph);
 
-  std::printf("[graph] %s: %d inputs, %d outputs\n", graph, g.inCount(), g.outCount());
+  std::printf("[graph] %s: %d inputs, %d outputs, on %s\n", graph, g.inCount(), g.outCount(),
+              bllm::native_detail::runtimeName(g.runtime()));
   for (int i = 0; i < g.inCount(); ++i)
     std::printf("  in[%2d]  %-18s type=%d\n", i, shapeStr(g.inShape(i)).c_str(), g.inType(i));
   for (int i = 0; i < g.outCount(); ++i)
@@ -136,7 +134,5 @@ int main(int argc, char** argv) {
       o.write((const char*)v.data(), n * sizeof(float));
     }
   }
-  g.slot.drain();            // the graph keeps its last task; release it before the model
-  hbDNNRelease(packed);
   return 0;
 }

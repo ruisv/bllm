@@ -1,7 +1,8 @@
 // bllm::NativeEngine — the self-built autoregressive LLM engine that drives a
-// compiled `.hbm` (prefill + decode dual-graph) directly on the generic hbDNN /
-// hbUCP BPU runtime, WITHOUT libxlm. Header-only so the CLI (examples/selfengine)
-// and the Python binding (python/_bllm_native) share one implementation.
+// compiled `.hbm` (prefill + decode dual-graph) directly on a BPU graph runtime (bpurt, or
+// libdnn where bpurt refuses the file; see native_detail::Runtime), WITHOUT libxlm.
+// Header-only so the CLI (examples/selfengine) and the Python binding
+// (python/_bllm_native) share one implementation.
 //
 // Stateful: the KV cache lives in the decode graph's input buffers and persists
 // across feed()/generate(), giving multi-turn chat + chunked prefill. Every model
@@ -76,26 +77,20 @@ class NativeEngine {
   explicit NativeEngine(const std::string& hbm,
                         const char* prefill_name = "prefill",
                         const char* decode_name = "decode") {
-    const char* files[] = {hbm.c_str()};
-    native_detail::check(native_detail::loadHbmFiles(&packed_, files, 1),
-                         "hbDNNInitializeFromFiles");
+    packed_.load({hbm});
     // Fail with a HINT, not a cryptic "Model not exists: prefill". The most common
     // mistake is pointing this DENSE engine at a HYBRID (Qwen3.5 Gated-DeltaNet/SSM)
     // .hbm, whose graph is named "qwen35" (no prefill/decode) and which also needs a
     // host embed table — so the dense prefill/decode lookup below would abort deep in
     // the DNN layer with no guidance. Check the graph names first and say what to use.
     {
-      const char** names = nullptr;
-      int32_t count = 0;
-      hbDNNGetModelNameList(&names, &count, packed_);
       bool hasPrefill = false, hasDecode = false;
       std::string avail;
-      for (int32_t i = 0; i < count && names; ++i) {
-        if (!names[i]) continue;
+      for (const std::string& n : packed_.graphNames()) {
         if (!avail.empty()) avail += ", ";
-        avail += names[i];
-        if (std::string(prefill_name) == names[i]) hasPrefill = true;
-        if (std::string(decode_name) == names[i]) hasDecode = true;
+        avail += n;
+        if (n == prefill_name) hasPrefill = true;
+        if (n == decode_name) hasDecode = true;
       }
       if (!hasPrefill || !hasDecode)
         throw std::runtime_error(
@@ -143,10 +138,7 @@ class NativeEngine {
                                std::to_string(base_) + ")");
     // Extras zeroed once: text-only use never writes them, and zero is a no-op add.
     for (int i = base_; i < pBase_; ++i) {
-      const auto& p = prefill_.in[i].properties;
-      const int nd = p.validShape.numDimensions;
-      const size_t bytes = nd > 0 ? (size_t)(p.stride[0] * p.validShape.dimensionSize[0]) : 0;
-      std::memset(prefill_.inPtr(i), 0, bytes);
+      std::memset(prefill_.inPtr(i), 0, (size_t)prefill_.inBytes(i));
       prefill_.inClean(i);
     }
 
@@ -237,27 +229,22 @@ class NativeEngine {
     // decode step just slides the window one row and lets the BPU write the new row
     // into the freed slot. No per-token memmove, and no flush at all — the caches are
     // BPU-write then BPU-read. Compaction happens once every `slack_` tokens.
+    // The ring is bound to the graphs' cache tensors before their first run, so the
+    // graphs never allocate buffers of their own for them.
     slack_ = std::max(512, chunk_ + 2);
     ringRows_ = cacheLen_ + slack_;
     kRing_.resize(nLayers_); vRing_.resize(nLayers_);
-    for (int l = 0; l < nLayers_; ++l) {
-      kRing_[l].alloc((uint64_t)(ringRows_ + 1) * rowK_);   // +1 row of slop for tensor padding
-      vRing_[l].alloc((uint64_t)(ringRows_ + 1) * rowV_);
-      decode_.inMem[base_ + l] = Mem{};                     // free the graph's own buffers
-      decode_.inMem[vInBase_ + l] = Mem{};
-      prefill_.inMem[pBase_ + l] = Mem{};                   // prefill reads the ring too
-      prefill_.inMem[pvInBase_ + l] = Mem{};
-      decode_.outMem[1 + l] = Mem{};
-      decode_.outMem[vOutBase_ + l] = Mem{};
+    for (int l = 0; l < nLayers_; ++l) {   // +1 row of slop for tensor padding
+      kRing_[l].alloc((uint64_t)(ringRows_ + 1) * rowK_, decode_.runtime());
+      vRing_[l].alloc((uint64_t)(ringRows_ + 1) * rowV_, decode_.runtime());
     }
     reset();
   }
   ~NativeEngine() {
-    // The graphs keep their last task handle (TaskSlot); release those while the
-    // model handle they came from is still alive — the body runs before members die.
-    prefill_.slot.drain();
-    decode_.slot.drain();
-    if (packed_) hbDNNRelease(packed_);
+    // The graphs keep their last task handle (libdnn's TaskSlot); release those before
+    // the ring they ran on — the body runs before members die.
+    prefill_.drain();
+    decode_.drain();
   }
   NativeEngine(const NativeEngine&) = delete;
   NativeEngine& operator=(const NativeEngine&) = delete;
@@ -301,6 +288,8 @@ class NativeEngine {
   // orders the queue but does not preempt a running graph.
   void set_sched(const native_detail::BpuSched& s) { prefill_.sched = s; decode_.sched = s; }
   const native_detail::BpuSched& sched() const { return decode_.sched; }
+  // The runtime both graphs run on (they share the KV ring, so always the same one).
+  native_detail::Runtime runtime() const { return decode_.runtime(); }
 
   // Embed / EmbedPos only: how the engine turns a sampled token id back into a hidden
   // row (normally EmbedTable::lookup). Required before feed()/generate().
@@ -521,10 +510,10 @@ class NativeEngine {
   // one slide later. The CPU never touches them, so nothing needs flushing.
   void bindDecodeCaches() {
     for (int l = 0; l < nLayers_; ++l) {
-      decode_.in[base_ + l].sysMem = kRing_[l].view((uint64_t)W_ * rowK_);
-      decode_.in[vInBase_ + l].sysMem = vRing_[l].view((uint64_t)W_ * rowV_);
-      decode_.out[1 + l].sysMem = kRing_[l].view((uint64_t)(W_ + cacheLen_) * rowK_);
-      decode_.out[vOutBase_ + l].sysMem = vRing_[l].view((uint64_t)(W_ + cacheLen_) * rowV_);
+      decode_.bindIn(base_ + l, kRing_[l], (uint64_t)W_ * rowK_);
+      decode_.bindIn(vInBase_ + l, vRing_[l], (uint64_t)W_ * rowV_);
+      decode_.bindOut(1 + l, kRing_[l], (uint64_t)(W_ + cacheLen_) * rowK_);
+      decode_.bindOut(vOutBase_ + l, vRing_[l], (uint64_t)(W_ + cacheLen_) * rowV_);
     }
   }
 
@@ -574,8 +563,8 @@ class NativeEngine {
   // as they do for decode.
   void loadPrefillCaches() {
     for (int l = 0; l < nLayers_; ++l) {
-      prefill_.in[pBase_ + l].sysMem = kRing_[l].view((uint64_t)W_ * rowK_);
-      prefill_.in[pvInBase_ + l].sysMem = vRing_[l].view((uint64_t)W_ * rowV_);
+      prefill_.bindIn(pBase_ + l, kRing_[l], (uint64_t)W_ * rowK_);
+      prefill_.bindIn(pvInBase_ + l, vRing_[l], (uint64_t)W_ * rowV_);
     }
   }
 
@@ -819,7 +808,7 @@ class NativeEngine {
         m[(size_t)i * cacheLen_ + j] = (j >= lo && j <= base + i) ? 0 : pMaskOff_;
   }
 
-  hbDNNPackedHandle_t packed_ = nullptr;
+  native_detail::PackedHbm packed_;              // first: released after the graphs
   native_detail::Graph prefill_, decode_;
   std::vector<Mem> kRing_, vRing_;               // per layer, ringRows_+1 rows each
   int W_ = 0, ringRows_ = 0, slack_ = 0;         // window starts at row W_

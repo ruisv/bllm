@@ -1,13 +1,16 @@
 """BLLM's CPU kernels (libbllm_cpu_ops.so): switched on without being asked, and harmless.
 
-The hobot runtime picks its kernels up once per process, at the first model load, so every
-case here is a process of its own. What has to hold:
+The kernels are libdnn's: models on bpurt (the default runtime) have kernels of their own. So
+these cases load on libdnn (BLLM_RUNTIME=dnn), and one more compares bpurt with them. libdnn
+picks its kernels up once per process, at the first model load, so every case here is a
+process of its own. What has to hold:
 
   * loading a model turns the kernels on, and leaves HB_NN_CUSTOM_LIB_PATH as it was;
   * every way of not having them — switched off, not installed, another library loaded a
     model first — ends with the runtime's own kernels, a reason in runtime_info(), and a
     model that works;
-  * they compute the same thing: same next token, log-probabilities within rounding.
+  * they compute the same thing: same next token, log-probabilities within rounding;
+  * bpurt computes exactly what libdnn with them does.
 
 Board only. Point it at a Qwen3.5 package with a prefill graph:
 
@@ -56,6 +59,7 @@ print("RESULT" + json.dumps(dict(before=before, after=bllm.runtime_info()["cpu_o
 def run(**env):
     e = {k: v for k, v in os.environ.items()
          if k not in ("HB_NN_CUSTOM_LIB_PATH", "BLLM_CPU_OPS", "BLLM_CPU_OPS_LIB")}
+    e["BLLM_RUNTIME"] = "dnn"
     e.update(env)
     p = subprocess.run([sys.executable, "-c", RUN, MODEL], env=e, capture_output=True, text=True)
     line = next((l for l in p.stdout.splitlines() if l.startswith("RESULT")), None)
@@ -78,8 +82,13 @@ def stock():
     return run(BLLM_CPU_OPS="0")
 
 
+@pytest.fixture(scope="module")
+def bpurt():
+    return run(BLLM_RUNTIME="bpurt")
+
+
 def test_on_by_default_and_the_variable_is_put_back(ours):
-    assert ours["before"] == "off: no model loaded yet"
+    assert ours["before"] == "off: no model loaded on libdnn yet"
     assert ours["after"] == "on"
     assert ours["env"] == ""
 
@@ -108,6 +117,15 @@ def test_same_result(ours, stock):
     print(f"\n  TTFT {stock['ttft']:.0f} -> {ours['ttft']:.0f} ms; "
           f"first token's log-probabilities within {worst:.3f}")
     assert worst < 1.0
+
+
+def test_bpurt_computes_what_the_kernels_do(ours, bpurt):
+    """bpurt runs the CPU nodes on its own kernels, bit-identical to libdnn with ours: the
+    same token and exactly the same log-probabilities. libdnn never loads the library."""
+    assert bpurt["after"] == "off: no model loaded on libdnn yet"
+    assert bpurt["first"] == ours["first"]
+    assert bpurt["top"] == ours["top"]
+    print(f"\n  TTFT libdnn + kernels {ours['ttft']:.0f} ms, bpurt {bpurt['ttft']:.0f} ms")
 
 
 def test_kernel_against_the_runtimes_own():

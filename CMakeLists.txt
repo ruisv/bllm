@@ -20,10 +20,11 @@ option(BLLM_BUILD_EXAMPLES "Build the example programs" ON)
 option(BLLM_BUILD_PYTHON   "Build the nanobind Python bindings" OFF)
 option(BLLM_INSTALL_PYTHON "Install the Python package into site-packages (for conda/pip)" OFF)
 
-# BLLM is the self-built native engine driving `.hbm` graphs straight on hbDNN/hbUCP —
-# the same runtime bcdl/vision uses — plus, for string I/O, the C++ tokenizer. The old
-# libxlm (OE-LLM SDK) backend was removed after native proved a validated superset (tag
-# `v-libxlm-final`, the design notes); nothing here probes for the SDK anymore.
+# BLLM is the self-built native engine driving `.hbm` graphs straight on a BPU graph runtime —
+# bpurt, its own, with the vendor's hbDNN/hbUCP (the runtime bcdl/vision uses) for files bpurt
+# refuses — plus, for string I/O, the C++ tokenizer. The old libxlm (OE-LLM SDK) backend was
+# removed after native proved a validated superset (tag `v-libxlm-final`, the design notes);
+# nothing here probes for the SDK anymore.
 #
 # Off-board (a Mac checkout) the runtime isn't found: we still configure, so editors and
 # `cmake --build` on the docs/tests keep working.
@@ -33,14 +34,15 @@ find_package(Tokenizers QUIET)  # HuggingFace `tokenizers` (Rust) via tokenizers
 # ── native backend ───────────────────────────────────────────────────────────
 # The model classes (NativeEngine, VisionTower, BeingHStack, …) are header-only so
 # the CLI, the Python module and bllm-serve share one implementation with no ABI to
-# keep. Two things underneath them are not: `model.json` parsing, and the hbDNN/hbUCP
-# graph layer (`native_graph.h`), which is a thin stable wrapper with nothing worth
-# inlining and was being recompiled into every translation unit. Downstream links ONE
-# thing and gets the include dirs, the hobot runtime, the tokenizer and the fp16 flag.
+# keep. Two things underneath them are not: `model.json` parsing, and the graph layer
+# (`native_graph.h`) over the two runtimes, which is a thin stable wrapper with nothing
+# worth inlining and was being recompiled into every translation unit. Downstream links ONE
+# thing and gets the include dirs, both runtimes, the tokenizer and the fp16 flag.
 #
-# bpurt is required wherever the native backend is built: its BPU memory and load readers
-# are what bllm.bpu_memory() and bllm-bpu-mem report. It is a shared library by necessity
-# (one copy per process holds the BPU), installed on its own; its package also carries bputop.
+# bpurt is required wherever the native backend is built: it is the default runtime, and its
+# BPU memory and load readers are what bllm.bpu_memory() and bllm-bpu-mem report. It is a
+# shared library by necessity (one copy per process holds the BPU), installed on its own;
+# its package also carries bputop.
 set(BLLM_HAVE_NATIVE OFF)
 set(BLLM_HAVE_TOKENIZERS OFF)
 if(Hobot_FOUND)
@@ -75,16 +77,18 @@ if(Hobot_FOUND)
     set_target_properties(bllm_native PROPERTIES EXPORT_NAME native)
     add_library(bllm::native ALIAS bllm_native)
     set(BLLM_HAVE_NATIVE ON)
-    message(STATUS "BLLM: native hbDNN backend enabled (tokenizer: ${BLLM_HAVE_TOKENIZERS})")
+    message(STATUS "BLLM: native backend enabled: bpurt, libdnn for what bpurt refuses "
+                   "(tokenizer: ${BLLM_HAVE_TOKENIZERS})")
   endif()
 endif()
 
 # ── CPU kernels (libbllm_cpu_ops.so) ─────────────────────────────────────────
-# Loaded by the hobot runtime, never linked: see src/cpu_ops/plugin.cc. Building it takes
-# the runtime's kernel headers (ude/, hbtl/), which the board image does not carry — they are
-# in the OpenExplorer hbdk4_runtime_aarch64 wheel, under hbdk4/runtime/.../include. Without
-# them the rest of BLLM builds the same and the runtime's own kernels are used; the conda
-# package ships the library built.
+# Loaded by libdnn, never linked: see src/cpu_ops/plugin.cc. Models on bpurt do not use it
+# (bpurt has kernels of its own, the same arithmetic); it is for files bpurt refuses and for
+# BLLM_RUNTIME=dnn. Building it takes the runtime's kernel headers (ude/, hbtl/), which the
+# board image does not carry — they are in the OpenExplorer hbdk4_runtime_aarch64 wheel,
+# under hbdk4/runtime/.../include. Without them the rest of BLLM builds the same and libdnn's
+# own kernels are used; the conda package ships the library built.
 set(BLLM_HBTL_INCLUDE_DIR "" CACHE PATH "directory holding the hobot kernel headers ude/ and hbtl/")
 if(BLLM_HAVE_NATIVE)
   find_path(BLLM_HBTL_INCLUDE hbtl/internal/Dispatch/Dispatcher.h
