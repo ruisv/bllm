@@ -28,50 +28,62 @@ the names map 1:1 (Python `snake_case` ⇄ the same C++ method names).
 #include "bllm/native_embedder.h" // text embeddings
 ```
 
-One CMake target, `bllm::native`, needing only the board's generic hobot runtime
+One CMake target, `bllm::native`, needing bpurt and the board's generic hobot runtime
 (plus `tokenizers-cpp` for string I/O):
 
 ```cmake
-find_package(bllm REQUIRED)
+find_package(bllm REQUIRED)      # finds bpurt too
 target_link_libraries(app PRIVATE bllm::native)
 ```
 
 For the conda packages and the on-board build see the
 [README](../README.en.md#build-from-source). Everything here runs **only on an
-RDK S100 / S100P / S600 board** — the hobot runtime and the BPU are board-only.
+RDK S100 / S100P / S600 board** — the BPU runtimes and the BPU are board-only.
 The ION carveout must be enlarged (and the board rebooted) first, or the runtime
 segfaults where it allocates the weights — see [`MODELS.en.md`](MODELS.en.md).
 
+BLLM runs its graphs on **bpurt**, its own BPU runtime (a shared library of its own): it reads
+the `.hbm` itself, runs the CPU nodes between BPU segments on its own kernels and talks only to
+the board's driver library, libbpu. Where bpurt does not support a file, the model runs on the
+vendor runtime, libdnn, instead, with one line on stderr saying why; a model's graphs that pass
+buffers to each other (a text model's decode and prefill) are always on the same runtime.
+`BLLM_RUNTIME=dnn` puts every model of the process on libdnn. Both give the same tokens.
+
 The hobot runtime is **not** shipped with BLLM: `libbllm` links against the copy in the
 board's OS image (`/usr/hobot/lib`), which always matches the board's firmware. To see which
-copy a process actually loaded:
+runtime runs each model, and which libdnn a process loaded:
 
 ```cpp
 #include "bllm/runtime.h"
 
 const bllm::RuntimeInfo r = bllm::runtimeInfo();
+// r.runtime — "bpurt", or "dnn" with BLLM_RUNTIME=dnn; r.bpurt_library
+// r.models — every .hbm loaded now: {path, runtime ("bpurt" / "dnn"), reason it is on libdnn}
 // r.dnn_version, r.ucp_version, r.soc_name ("D-Robotics RDK S100P V1P0"), and
 // r.dnn_library — the file libdnn was resolved from, normally under /usr/hobot/lib
-// r.cpu_ops — BLLM's CPU kernels: "on" after a model is loaded, or "off: <why>"
+// r.cpu_ops — BLLM's CPU kernels in libdnn: "on" after a model is loaded there, or "off: <why>"
+std::puts(bllm::runtimeSummary().c_str());   // "bpurt: model.hbm, visual.hbm"
 ```
 
 `cpu_ops` is about `libbllm_cpu_ops.so`, a faster kernel for the matrix products the Qwen3.5
-prefill graphs leave on the CPU. BLLM switches it on before it loads its first model. The hobot
-runtime picks its kernels up once per process, at the first model load, so in a program where
-another library loads a model first, call this before it does:
+prefill graphs leave on the CPU, for models on libdnn (bpurt has kernels of its own, with the
+same results). BLLM switches it on before it loads its first model. libdnn picks its kernels up
+once per process, at the first model load, so in a program where another library loads a model
+on libdnn first, call this before it does:
 
 ```cpp
 bllm::enableCpuOps();
 ```
 
-`BLLM_CPU_OPS=0` in the environment keeps the runtime's own kernels, `BLLM_CPU_OPS_THREADS=n`
-sets the CPU cores used. On a hobot runtime it was not tested with, it stays off.
+`BLLM_CPU_OPS=0` in the environment keeps libdnn's own kernels, `BLLM_CPU_OPS_THREADS=n` sets the
+CPU cores used (on either runtime). On a hobot runtime it was not tested with, it stays off.
 
-And BPU memory and load, read from /proc and sysfs, nothing allocated (`bllm/bpu_status.h`,
-which needs no hobot library):
+And BPU memory and load, read from /proc and sysfs, nothing allocated — bpurt's
+(`bpurt/status.h`, which needs no hobot library), also available under `bllm::` through
+`bllm/runtime.h`:
 
 ```cpp
-#include "bllm/bpu_status.h"
+#include "bllm/runtime.h"
 
 const bllm::BpuMemory m = bllm::bpuMemory();
 // bytes: m.capacity, m.used, m.free; m.regions (the ION regions), m.users (pid, name, user,
@@ -82,8 +94,9 @@ const uint64_t mine = bllm::bpuMemoryOf(getpid());   // exact for your own proce
 const bllm::BpuStatus s = bllm::bpuStatus();          // s.load, s.cores[i].load / freq / governor, s.temp_c
 ```
 
-`probeBpuMemory()` is gone: it measured by allocating every free block, which made other
-processes' allocations fail meanwhile and can crash the kernel through ION's error path.
+`bllm/bpu_status.h` is gone (include `bllm/runtime.h` or `bpurt/status.h`), and so is
+`probeBpuMemory()`: it measured by allocating every free block, which made other processes'
+allocations fail meanwhile and can crash the kernel through ION's error path.
 
 ## Conventions
 
@@ -242,7 +255,7 @@ it taken away.
 | Method | Meaning |
 |---|---|
 | `int context_left() const` | Tokens that still fit in this conversation's KV / SSM window. |
-| `void set_bpu_priority(int)` | BPU queue priority 0..255 (0, the default, is lowest and lets a co-resident vision pipeline jump the queue). It **orders the queue; it does not preempt** a graph that is already running — switching inside a graph additionally needs `max_time_per_fc` at compile time. The call preserves the core mask set at load. |
+| `void set_bpu_priority(int)` | BPU queue priority 0..255 (0, the default, is lowest and lets a co-resident vision pipeline jump the queue). It **orders the queue; it does not preempt** a graph that is already running — switching inside a graph additionally needs `max_time_per_fc` at compile time. The driver keeps three levels — 255, 254 and everything below — and both runtimes map onto them the same way. The call preserves the core mask set at load. |
 | `double perplexity(const std::string&)` | Teacher-forced perplexity of raw text (no chat template). **Resets the conversation.** |
 | `const ModelConfig& config() const` / `const Tokenizer& tokenizer() const` | Read-only access. |
 
@@ -551,6 +564,7 @@ Shared surface:
 | `double perplexity(const std::vector<int>&)` | Teacher-forced perplexity. |
 | `const std::vector<TokenLogprobs>& last_logprobs() const` | Last turn's per-token log probabilities. |
 | `void set_sched(const native_detail::BpuSched&)` / `sched()` | BPU priority and core mask. |
+| `native_detail::Runtime runtime() const` | The runtime the graphs run on, `Runtime::Bpurt` or `Runtime::Dnn` (decode and prefill always share one). |
 | `void mark_turn_start()` | Make TTFT count the media encode too. |
 | `void feed_embeds(const float* rows, int n, const Pos3* pos)` | Feed embedding rows + 3-D positions directly (the multimodal path). |
 
@@ -559,10 +573,11 @@ Family-specific: `NativeEngine::chunk()` (batch prefill width), `n_layers()`,
 `NativeHybridEngine::prefill_chunk()`, `n_cache()`, `embed_row()`. A session's
 `prefill_chunk()` forwards to whichever it holds.
 
-`native_detail::BpuSched{priority, core_mask}` is the submit parameter. A
-multi-core `.hbm` (nash-p / S600) **must** be bound to specific cores — the
-runtime rejects `HB_UCP_CORE_ANY` for multi-core tasks. The mask is `(1<<N)-1`
-(`HB_UCP_BPU_CORE_k == 1<<k`); single-core keeps the `CORE_ANY` default.
+`native_detail::BpuSched{priority, core_mask}` is the submit parameter. On libdnn a
+multi-core `.hbm` (nash-p / S600) **must** be bound to specific cores — libdnn rejects
+`HB_UCP_CORE_ANY` for multi-core tasks. The mask is `(1<<N)-1`
+(`HB_UCP_BPU_CORE_k == 1<<k`); single-core keeps the `CORE_ANY` default. bpurt places a
+graph on the cores it was compiled for by itself and ignores the mask.
 
 ## Media loading helpers
 

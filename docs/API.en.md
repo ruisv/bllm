@@ -37,34 +37,45 @@ llm = bllm.load("Qwen2.5_1.5B.hbm", tokenizer_dir="Qwen2.5_1.5B_config/")
 Which runtimes are available — `("native",)` in a normal build (`()` on a dev host with no
 extension).
 
-### `bllm.runtime_info() -> dict[str, str]`
+### `bllm.runtime_info() -> dict`
 
-Which hobot runtime this process actually loaded: `dnn_version`, `ucp_version`, `soc_name`
-and `dnn_library` — the file libdnn was resolved from. BLLM links against the SDK that ships
-with the board's OS image, so that path is normally under `/usr/hobot/lib`; anywhere else
-means another copy of the SDK is shadowing the board's, which is invisible from the results
-alone. Include it in bug reports. Raises `RuntimeError` on a dev host with no extension.
+Which BPU runtimes this process uses. BLLM runs every graph on **bpurt**, its own BPU runtime:
+it reads the `.hbm` itself, runs the CPU nodes between BPU segments on its own kernels and talks
+only to the board's driver library. A file bpurt does not support runs on the vendor runtime,
+libdnn, instead, with one line on stderr saying why; a model's graphs that pass buffers to each
+other (a text model's decode and prefill) always share one runtime. The two give the same tokens.
 
-`cpu_ops` says whether BLLM's own CPU kernels are in use: `"on"` after a model is loaded, or
-`"off: <why>"`. The Qwen3.5 prefill graphs leave hundreds of small matrix products on the CPU;
-the hobot runtime computes them on one core, BLLM's kernel is faster and uses two (four on an
-S600). There is nothing to configure. They stay off on a hobot runtime they were not tested
-with, where everything works as before with the runtime's own kernels. Two environment
-variables, read when `bllm` is imported:
+- `runtime`: where models load from now on — `"bpurt"`, or `"dnn"` with `BLLM_RUNTIME=dnn`.
+- `models`: every `.hbm` loaded right now, `[{path, runtime, reason}]`; `reason` says why a file
+  is on libdnn (`""` on bpurt).
+- `bpurt_library`: the file libbpurt was loaded from.
+- `dnn_version`, `ucp_version`, `soc_name` and `dnn_library` — the file libdnn was resolved
+  from. BLLM links against the SDK that ships with the board's OS image, so that path is
+  normally under `/usr/hobot/lib`; anywhere else means another copy of the SDK is shadowing the
+  board's, which is invisible from the results alone.
+- `cpu_ops`: whether BLLM's own CPU kernels are in use inside libdnn: `"on"` after a model is
+  loaded there, or `"off: <why>"`. The Qwen3.5 prefill graphs leave hundreds of small matrix
+  products on the CPU; libdnn computes them on one core, BLLM's kernel is faster and uses two
+  (four on an S600). bpurt runs them on its own kernels, which give the same results.
+
+Include it in bug reports. Raises `RuntimeError` on a dev host with no extension. Environment
+variables, read when a model is loaded (the `BLLM_CPU_OPS*` ones when `bllm` is imported):
 
 | variable | effect |
 |---|---|
-| `BLLM_CPU_OPS=0` | use the runtime's own kernels |
-| `BLLM_CPU_OPS_THREADS=n` | CPU cores per matrix product (default 2, or 4 with 12 cores or more; `1` uses the least CPU time) |
+| `BLLM_RUNTIME=dnn` | run every model of the process on libdnn (default `bpurt`) |
+| `BLLM_CPU_OPS=0` | libdnn: use its own kernels |
+| `BLLM_CPU_OPS_THREADS=n` | CPU cores per matrix product, either runtime (default 2, or 4 with 12 cores or more; `1` uses the least CPU time) |
 
-The runtime picks its kernels up once per process, at the first model load. In a program that
-also loads vision models, `import bllm` before loading any of them.
+libdnn picks its kernels up once per process, at its first model load. In a program that also
+loads vision models on libdnn, `import bllm` before loading any of them.
 
 ```python
+>>> llm = bllm.load("bllm-qwen3.5-2b/s100p/ctx512")
+>>> bllm.runtime_info()["models"]
+[{'path': '/models/bllm-qwen3.5-2b/s100p/ctx512/model.hbm', 'runtime': 'bpurt', 'reason': ''}]
 >>> bllm.runtime_info()["dnn_library"]
 '/usr/hobot/lib/libdnn.so'
->>> llm = bllm.load("bllm-qwen3.5-2b/s100p/ctx512"); bllm.runtime_info()["cpu_ops"]
-'on'
 ```
 
 ### `bllm.bpu_memory() -> dict`
@@ -85,7 +96,8 @@ buffer is an ION buffer, and the kernel lists the ones each process holds
   can be too high; buffers a kernel driver keeps for itself (camera, codecs) are never seen.
 
 A few milliseconds; safe to call any time, from any process. `bllm-bpu-mem [model dir]` wraps
-it and says whether a model fits (see [`MODELS.en.md`](MODELS.en.md)); `bputop` shows it live.
+it and says whether a model fits (see [`MODELS.en.md`](MODELS.en.md)); `bputop` (installed with
+bpurt, whose `bpurt::bpuMemory()` this is) shows it live.
 Releases before 0.12 measured by allocating every free block, which made other processes'
 allocations fail meanwhile and can crash the kernel through ION's error path; the `total`
 argument they took is ignored now.

@@ -25,46 +25,56 @@ English: [CPP_API.en.md](CPP_API.en.md)。
 #include "bllm/native_embedder.h" // 文本嵌入
 ```
 
-只有一个 CMake 目标 `bllm::native`，它只依赖板载的通用 hobot 运行时
+只有一个 CMake 目标 `bllm::native`，它依赖 bpurt 和板载的通用 hobot 运行时
 （外加 `tokenizers-cpp` 做字符串 I/O）：
 
 ```cmake
-find_package(bllm REQUIRED)
+find_package(bllm REQUIRED)      # 会一并找到 bpurt
 target_link_libraries(app PRIVATE bllm::native)
 ```
 
 conda 包与板上构建见 [README](../README.md#从源码构建)。这里的一切**只能在
-RDK S100 / S100P / S600 板子上运行** —— hobot 运行时与 BPU 只存在于板上。
+RDK S100 / S100P / S600 板子上运行** —— BPU 运行时与 BPU 只存在于板上。
 还需要先把 ION carveout 调大并重启，否则运行时会在分配权重处直接段错误
 （见 [`MODELS.zh.md`](MODELS.zh.md)）。
 
+BLLM 的图跑在自己的 BPU 运行时 **bpurt** 上（单独的一个共享库）：`.hbm` 自己读，BPU 段之间的
+CPU 节点用自己的算子算，只经过板子的驱动库 libbpu。bpurt 不支持的文件改由厂商运行时 libdnn 跑，
+stderr 上会有一行说明原因；同一个模型里互相传缓冲的图（文本模型的 decode 和 prefill）总在同一个
+运行时上。`BLLM_RUNTIME=dnn` 让本进程所有模型都跑在 libdnn 上。两条路输出的 token 相同。
+
 hobot 运行时**不随 BLLM 分发**：`libbllm` 链接板子系统镜像里的那一份（`/usr/hobot/lib`），
-它永远与板子的固件匹配。想看某个进程实际加载的是哪一份：
+它永远与板子的固件匹配。想看每个模型跑在哪个运行时上、进程实际加载的是哪一份 libdnn：
 
 ```cpp
 #include "bllm/runtime.h"
 
 const bllm::RuntimeInfo r = bllm::runtimeInfo();
+// r.runtime —— "bpurt"，设了 BLLM_RUNTIME=dnn 时是 "dnn"；r.bpurt_library
+// r.models —— 当前已加载的每个 .hbm：{path、runtime（"bpurt" / "dnn"）、为什么在 libdnn 上}
 // r.dnn_version、r.ucp_version、r.soc_name（"D-Robotics RDK S100P V1P0"），以及
 // r.dnn_library —— libdnn 是从哪个文件解析来的，通常位于 /usr/hobot/lib 下
-// r.cpu_ops —— BLLM 自己的 CPU 算子：加载模型之后是 "on"，否则是 "off: <原因>"
+// r.cpu_ops —— libdnn 里 BLLM 自己的 CPU 算子：有模型加载到 libdnn 上之后是 "on"，否则是 "off: <原因>"
+std::puts(bllm::runtimeSummary().c_str());   // "bpurt: model.hbm, visual.hbm"
 ```
 
-`cpu_ops` 说的是 `libbllm_cpu_ops.so`：Qwen3.5 的 prefill 图里有一批矩阵乘要在 CPU 上算，它提供
-更快的算子。BLLM 在加载第一个模型之前会自动启用它。hobot 运行时每个进程只在第一次加载模型时
-装载一次算子，所以如果程序里有别的库先加载模型，请在那之前调用：
+`cpu_ops` 说的是 `libbllm_cpu_ops.so`：Qwen3.5 的 prefill 图里有一批矩阵乘要在 CPU 上算，它为跑在
+libdnn 上的模型提供更快的算子（bpurt 有自己的算子，结果相同）。BLLM 在加载第一个模型之前会自动
+启用它。libdnn 每个进程只在第一次加载模型时装载一次算子，所以如果程序里有别的库先在 libdnn 上
+加载模型，请在那之前调用：
 
 ```cpp
 bllm::enableCpuOps();
 ```
 
-环境变量 `BLLM_CPU_OPS=0` 用回运行时自己的算子，`BLLM_CPU_OPS_THREADS=n` 指定用几个 CPU 核。
-在没有测试过的 hobot 运行时上它不会启用。
+环境变量 `BLLM_CPU_OPS=0` 用回 libdnn 自己的算子，`BLLM_CPU_OPS_THREADS=n` 指定用几个 CPU 核
+（两个运行时都适用）。在没有测试过的 hobot 运行时上它不会启用。
 
-以及 BPU 内存和负载，从 /proc 和 sysfs 读，不做分配（`bllm/bpu_status.h`，不依赖 hobot 库）：
+以及 BPU 内存和负载，从 /proc 和 sysfs 读，不做分配 —— 用的是 bpurt 的（`bpurt/status.h`，
+不依赖 hobot 库），通过 `bllm/runtime.h` 在 `bllm::` 下也能用：
 
 ```cpp
-#include "bllm/bpu_status.h"
+#include "bllm/runtime.h"
 
 const bllm::BpuMemory m = bllm::bpuMemory();
 // 单位字节：m.capacity、m.used、m.free；m.regions（ION 区域）、m.users（pid、name、user、bytes、
@@ -74,8 +84,8 @@ const uint64_t mine = bllm::bpuMemoryOf(getpid());   // 自己进程的数是精
 const bllm::BpuStatus s = bllm::bpuStatus();          // s.load、s.cores[i].load / freq / governor、s.temp_c
 ```
 
-`probeBpuMemory()` 已删除：它把空闲块全部分配一遍来测，期间别的进程会分配失败，还可能经 ION 的
-错误处理路径让内核崩溃。
+`bllm/bpu_status.h` 已删除（改为包含 `bllm/runtime.h` 或 `bpurt/status.h`）；`probeBpuMemory()`
+也已删除：它把空闲块全部分配一遍来测，期间别的进程会分配失败，还可能经 ION 的错误处理路径让内核崩溃。
 
 ## 约定
 
@@ -223,7 +233,7 @@ temperature / 惩罚 / `logit_bias` 变化，所以实际生成的 token 未必�
 | 方法 | 说明 |
 |---|---|
 | `int context_left() const` | KV / SSM 窗口里还能放下多少 token。 |
-| `void set_bpu_priority(int)` | BPU 队列优先级 0..255（默认 0 最低，让同驻的视觉流水线插队）。它**只排队，不抢占**已经在跑的图 —— 要真正做到图内切换，`.hbm` 编译时还得设 `max_time_per_fc`。这个调用会保留构造时设好的核掩码。 |
+| `void set_bpu_priority(int)` | BPU 队列优先级 0..255（默认 0 最低，让同驻的视觉流水线插队）。它**只排队，不抢占**已经在跑的图 —— 要真正做到图内切换，`.hbm` 编译时还得设 `max_time_per_fc`。驱动只分三级 —— 255、254 和其余 —— 两个运行时的映射相同。这个调用会保留构造时设好的核掩码。 |
 | `double perplexity(const std::string&)` | 原文（不套模板）的教师强制困惑度。**会重置会话。** |
 | `const ModelConfig& config() const` / `const Tokenizer& tokenizer() const` | 只读访问。 |
 
@@ -509,6 +519,7 @@ bool on = llm.has_grammar();
 | `double perplexity(const std::vector<int>&)` | 教师强制困惑度。 |
 | `const std::vector<TokenLogprobs>& last_logprobs() const` | 上一轮的逐 token 对数概率。 |
 | `void set_sched(const native_detail::BpuSched&)` / `sched()` | BPU 优先级与核掩码。 |
+| `native_detail::Runtime runtime() const` | 图跑在哪个运行时上，`Runtime::Bpurt` 或 `Runtime::Dnn`（decode 与 prefill 总是同一个）。 |
 | `void mark_turn_start()` | 让 TTFT 把媒体编码也算进去。 |
 | `void feed_embeds(const float* rows, int n, const Pos3* pos)` | 直接喂嵌入行 + 3-D 位置（多模态走的就是这条）。 |
 
@@ -516,10 +527,10 @@ bool on = llm.has_grammar();
 `head_dim()`、`vocab()`、`embed_input()`；`NativeHybridEngine::prefill_chunk()`、
 `n_cache()`、`embed_row()`。会话的 `prefill_chunk()` 就是对这两者的转发。
 
-`native_detail::BpuSched{priority, core_mask}` 是提交参数：多核 `.hbm`
-（nash-p / S600）**必须**绑定到具体核 —— 运行时会拒绝多核任务用
+`native_detail::BpuSched{priority, core_mask}` 是提交参数：在 libdnn 上，多核 `.hbm`
+（nash-p / S600）**必须**绑定到具体核 —— libdnn 会拒绝多核任务用
 `HB_UCP_CORE_ANY`。核掩码取 `(1<<N)-1`（`HB_UCP_BPU_CORE_k == 1<<k`），
-单核则保持 `CORE_ANY` 默认。
+单核则保持 `CORE_ANY` 默认。bpurt 自己把图放到它编译时指定的核上，不看核掩码。
 
 ## 媒体读取辅助
 

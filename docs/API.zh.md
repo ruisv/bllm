@@ -33,31 +33,42 @@ llm = bllm.load("Qwen2.5_1.5B.hbm", tokenizer_dir="Qwen2.5_1.5B_config/")
 
 返回可用运行时，原生构建下为 `("native",)`（无扩展的开发机上为 `()`）。
 
-### `bllm.runtime_info() -> dict[str, str]`
+### `bllm.runtime_info() -> dict`
 
-本进程实际加载的是哪一份 hobot 运行时：`dnn_version`、`ucp_version`、`soc_name`，以及
-`dnn_library` —— libdnn 是从哪个文件解析来的。BLLM 链接板子系统镜像自带的 SDK，所以这个
-路径通常位于 `/usr/hobot/lib` 下；在别处就说明另有一份 SDK 挡住了板上的那份，而这单从结果上
-看不出来。提 issue 时请附上它。开发机上没有扩展时抛 `RuntimeError`。
+本进程用的是哪些 BPU 运行时。BLLM 的每张图都跑在自己的 BPU 运行时 **bpurt** 上：`.hbm` 自己读，
+BPU 段之间的 CPU 节点用自己的算子算，只经过板子的驱动库。bpurt 不支持的文件改由厂商运行时 libdnn
+跑，stderr 上会有一行说明原因；同一个模型里互相传缓冲的图（文本模型的 decode 和 prefill）总在同一个
+运行时上。两条路输出的 token 相同。
 
-`cpu_ops` 说明是否用上了 BLLM 自己的 CPU 算子：加载模型之后是 `"on"`，否则是 `"off: <原因>"`。
-Qwen3.5 的 prefill 图里有几百个小矩阵乘要在 CPU 上算，hobot 运行时只用一个核算它们；BLLM 的
-算子更快，并且用两个核（S600 上四个）。不需要任何配置。在没有测试过的 hobot 运行时上它不会
-启用，一切照旧用运行时自己的算子。两个环境变量，在 `import bllm` 时读取：
+- `runtime`：之后加载的模型走哪个运行时 —— `"bpurt"`，设了 `BLLM_RUNTIME=dnn` 时是 `"dnn"`。
+- `models`：当前已加载的每个 `.hbm`，`[{path, runtime, reason}]`；`reason` 说明为什么在 libdnn 上
+  （在 bpurt 上时为 `""`）。
+- `bpurt_library`：libbpurt 是从哪个文件加载的。
+- `dnn_version`、`ucp_version`、`soc_name` 和 `dnn_library` —— libdnn 是从哪个文件解析来的。
+  BLLM 链接板子系统镜像自带的 SDK，所以这个路径通常位于 `/usr/hobot/lib` 下；在别处就说明另有
+  一份 SDK 挡住了板上的那份，而这单从结果上看不出来。
+- `cpu_ops`：libdnn 里是否用上了 BLLM 自己的 CPU 算子：有模型加载到 libdnn 上之后是 `"on"`，否则是
+  `"off: <原因>"`。Qwen3.5 的 prefill 图里有几百个小矩阵乘要在 CPU 上算，libdnn 只用一个核算它们；
+  BLLM 的算子更快，并且用两个核（S600 上四个）。bpurt 用自己的算子算，结果相同。
+
+提 issue 时请附上它。开发机上没有扩展时抛 `RuntimeError`。环境变量在加载模型时读取（`BLLM_CPU_OPS*`
+在 `import bllm` 时读取）：
 
 | 变量 | 作用 |
 |---|---|
-| `BLLM_CPU_OPS=0` | 用运行时自己的算子 |
-| `BLLM_CPU_OPS_THREADS=n` | 每个矩阵乘用几个 CPU 核（默认 2，12 核及以上的板子是 4；`1` 最省 CPU 时间） |
+| `BLLM_RUNTIME=dnn` | 本进程所有模型都跑在 libdnn 上（默认 `bpurt`） |
+| `BLLM_CPU_OPS=0` | libdnn：用它自己的算子 |
+| `BLLM_CPU_OPS_THREADS=n` | 每个矩阵乘用几个 CPU 核，两个运行时都适用（默认 2，12 核及以上的板子是 4；`1` 最省 CPU 时间） |
 
-运行时每个进程只在第一次加载模型时装载一次算子。如果程序里还要加载视觉模型，请在加载它们
-之前先 `import bllm`。
+libdnn 每个进程只在第一次加载模型时装载一次算子。如果程序里还要在 libdnn 上加载视觉模型，请在
+加载它们之前先 `import bllm`。
 
 ```python
+>>> llm = bllm.load("bllm-qwen3.5-2b/s100p/ctx512")
+>>> bllm.runtime_info()["models"]
+[{'path': '/models/bllm-qwen3.5-2b/s100p/ctx512/model.hbm', 'runtime': 'bpurt', 'reason': ''}]
 >>> bllm.runtime_info()["dnn_library"]
 '/usr/hobot/lib/libdnn.so'
->>> llm = bllm.load("bllm-qwen3.5-2b/s100p/ctx512"); bllm.runtime_info()["cpu_ops"]
-'on'
 ```
 
 ### `bllm.bpu_memory() -> dict`
@@ -75,7 +86,8 @@ BPU 内存用了多少、还剩多少，单位字节，从内核读出来，不�
   留用的缓冲（摄像头、编解码）任何时候都看不到。
 
 几毫秒，任何时候、任何进程里调用都安全。命令行 `bllm-bpu-mem [模型目录]` 包装了它，并直接告诉你
-模型放不放得下（见 [`MODELS.zh.md`](MODELS.zh.md)）；`bputop` 实时显示。0.12 之前的版本靠把空闲块
+模型放不放得下（见 [`MODELS.zh.md`](MODELS.zh.md)）；`bputop`（随 bpurt 安装，这里用的就是它的
+`bpurt::bpuMemory()`）实时显示。0.12 之前的版本靠把空闲块
 全部分配一遍来测，期间别的进程会分配失败，还可能经 ION 的错误处理路径让内核崩溃；它们接受的
 `total` 参数现在被忽略。
 

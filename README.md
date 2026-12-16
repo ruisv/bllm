@@ -163,13 +163,15 @@ Hub 上约 100 个 SmolVLA 微调架构相同，换个 `--ckpt` 就能转自己�
 
 ## 与官方运行时的关系
 
-BLLM 的算力同样来自 D-Robotics 官方 BPU 运行时（`hbDNN` / `hbUCP`），也同样
-可以直接吃官方发布的 `.hbm`——官方 LLM 2.0 的 S100P 包解压即可加载，输出与官方运行时
-逐 token 相同。下表比较的是**抽象层次与定位**，不是优劣（对照的是官方 LLM 2.0.0 的 S100 SDK）：
+BLLM 在同一块 BPU 上跑同样编译好的 `.hbm`，走的是自己的 BPU 运行时 **bpurt**：`.hbm` 自己解析、
+BPU 任务自己生成、BPU 段之间的 CPU 节点自己算，只经过板子的驱动库（`libbpu`）。官方发布的 `.hbm`
+同样可以直接吃——官方 LLM 2.0 的 S100P 包解压即可加载，输出与官方运行时逐 token 相同。bpurt
+不支持的文件改由官方运行时（`hbDNN` / `hbUCP`）跑，`BLLM_RUNTIME=dnn` 则全部交给它；两条路输出的
+token 相同。下表比较的是**抽象层次与定位**，不是优劣（对照的是官方 LLM 2.0.0 的 S100 SDK）：
 
 | | 官方 OE-LLM 2.0 运行时 | BLLM |
 |---|---|---|
-| 形态 | 闭源运行时库 + 示例程序 | 开源框架，直接跑在通用 hbDNN / hbUCP 上，**无需额外大模型 SDK** |
+| 形态 | 闭源运行时库 + 示例程序 | 开源框架，跑在自己的 BPU 运行时（bpurt）上，通用 hbDNN / hbUCP 兜底，**无需额外大模型 SDK** |
 | 接口 | C++ API | C++17 库 + Python 绑定，任务式会话 API |
 | 加载模型 | 按 JSON 配置组织路径 | `bllm.load(dir)` 一行，官方 2.0 包解压即用；`bllm-make-model-dir` 生成清单 |
 | 模型覆盖 | 官方发布的 `.hbm`；Qwen3.5 与 VLA 只有 S600 版 | 官方 S100P 的 2.0 包（含 Qwen3-ASR）与 1.0 的 Qwen2.5-Omni，**加上** S100 / S100P 上的 Qwen3.5 混合 SSM、GLM-Edge，以及 S600 上我们自己转换的 Qwen3.5-4B 图文包（[下载](#2-拿一个模型一分钟)） |
@@ -192,15 +194,18 @@ BLLM 的算力同样来自 D-Robotics 官方 BPU 运行时（`hbDNN` / `hbUCP`�
    │  视觉塔与多模态 · 前缀缓存 · HTTP 服务          │
    └───────────────────────────────────────────────┘
                           ↓
-        D-Robotics hobot 运行时（官方，通用）
-                 hbDNN · hbUCP
+     bpurt（BLLM 的 BPU 运行时） · hbDNN / hbUCP（官方，
+                                   跑 bpurt 拒绝的文件）
+                          ↓
+            libbpu —— 板子的 BPU 驱动库
                           ↓
                      BPU "Nash"
 ```
 
 自建的原生推理引擎：解码循环、KV / SSM 缓存、采样器、tokenizer 都在 BLLM 里，
-下面只依赖板子本来就有的通用 BPU 运行时 —— 和视觉栈用的是同一个驱动，
-所以两者可以同板共存、互相调度。
+下面的图运行时也是自己的：bpurt 自己读 `.hbm`，板子上只用到驱动库 —— 和视觉栈用的是同一个驱动，
+所以两者可以同板共存、互相调度。每个已加载的文件跑在哪个运行时上，`bllm.runtime_info()["models"]`
+会列出来。
 
 ## 快速上手
 
@@ -212,16 +217,17 @@ BLLM 的算力同样来自 D-Robotics 官方 BPU 运行时（`hbDNN` / `hbUCP`�
 conda install -c https://mirrors.ruis.ai/conda -c conda-forge bllm
 ```
 
-装上 `bllm`（Python 绑定）、`libbllm`（C++ 库 + 头文件 + cmake 配置）和 `tokenizers-cpp`
-（分词）。D-Robotics hobot 运行时**不在包里**：BLLM 链接的是板子系统镜像自带的那一份
-（`/usr/hobot/lib`），所以运行时永远与板子的固件和 BPU 匹配，同一个包在 S100 / S100P / S600
-上通用。
+装上 `bllm`（Python 绑定）、`libbllm`（C++ 库 + 头文件 + cmake 配置）、`tokenizers-cpp`
+（分词）和 `bpurt`（BPU 运行时，带 `bputop`）。D-Robotics hobot 运行时**不在包里**：BLLM 链接的是
+板子系统镜像自带的那一份（`/usr/hobot/lib`），所以运行时永远与板子的固件和 BPU 匹配，同一个包在
+S100 / S100P / S600 上通用。
 
 > hobot 运行时（`libdnn`、`libhbucp`、`libhbrt4`…）和它依赖的设备平台库（`libbpu`、
 > `libhbmem`…）都随 RDK 系统镜像提供，必须与板子的固件版本一致，所以刻意不随包分发。
 > 0.9.0 之前的包依赖 `hobot-dnn`，带了一份 S100 SDK 的运行时，它会挡住板上的那份；从旧版本
 > 升级时 conda 会把 `hobot-dnn` 一并移除。想确认实际加载的是哪一份，运行
-> `python -c "import bllm; print(bllm.runtime_info())"`，`dnn_library` 应当位于 `/usr/hobot/lib` 下。
+> `python -c "import bllm; print(bllm.runtime_info())"`，`dnn_library` 应当位于 `/usr/hobot/lib` 下；
+> `models` 列出每个已加载的 `.hbm` 和跑它的运行时。
 
 还需要**一次性**把 ION carveout 调大，然后重启 —— 模型权重活在 ION 里而不是进程 RSS，
 carveout 不够时运行时会在 alloc 处直接**段错误**：
@@ -232,7 +238,7 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # S100P 上到 4B
 
 拿不准放不放得下，就运行 `bllm-bpu-mem <模型目录>`：它读出现在空闲的 BPU 内存（不做分配，用 sudo
 才能数到所有进程），再拿模型的每张图去比；加 `--load` 会真的加载模型跑一遍，量出包括中间内存在内的
-实际占用。`bputop` 像 `top` 一样实时显示 BPU 负载、内存和在用它的进程（见
+实际占用。`bputop`（随 bpurt 安装）像 `top` 一样实时显示 BPU 负载、内存和在用它的进程（见
 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
 
 性能模式按板子设：S100P 写两个寄存器、每次开机一遍，S600 确认 BPU 调频策略是 `performance`（见 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
@@ -615,7 +621,8 @@ token 一步一步喂**，每一步都要把整个模型的权重从内存读一
 
 **长提示的首字延迟（0.11.0）**。prefill 图每块有几百个小矩阵乘留在 CPU 上，hobot 运行时只用一个核
 算它们。0.11.0 起 BLLM 自带更快的算子并自动启用，老的模型包也一样受益；`bllm.runtime_info()["cpu_ops"]`
-显示是否生效。贪心、48 token 回答，400–800 token 的提示：
+显示是否生效。（bpurt 成为默认运行时之后，这份算子只给跑在 libdnn 上的文件用：bpurt 用自己的算子算
+这些节点，结果相同，prefill 还要再快 7–11%，见 CHANGELOG。）贪心、48 token 回答，400–800 token 的提示：
 
 | 模型 | 板子 | 0.10.3 | 0.11.0 |
 |---|---|---|---|
@@ -653,7 +660,8 @@ token 一步一步喂**，每一步都要把整个模型的权重从内存读一
 
 ## 能力清单
 
-- **原生 BPU 推理**：直接驱动 `.hbm`，跑在通用 hbDNN / hbUCP 栈上（和视觉共用同一 BPU 驱动）。
+- **原生 BPU 推理**：直接驱动 `.hbm`，跑在 BLLM 自己的 BPU 运行时 bpurt 上（只经过板子的驱动库，
+  和视觉共用同一 BPU 驱动），bpurt 拒绝的文件由通用 hbDNN / hbUCP 跑。
 - **稠密 + 混合架构**：Qwen2.5 / DeepSeek-R1-Distill / InternLM2 / GLM-Edge / Phi-4-mini 等稠密文本模型，
   以及 **Qwen3.5 混合 Gated-DeltaNet/SSM**（严格 100% 落 BPU）。
 - **多模态**：Qwen2.5-Omni 的 文本 + 图像 + 音频 + 视频，以及 **Qwen3.5 图文**（自编视觉塔）；支持文件路径或原始数组（相机/麦克风零拷贝）。
@@ -683,13 +691,14 @@ git clone https://github.com/ruisv/bllm.git && cd bllm
 # 构建依赖（示例，从我们的 conda 源）；hobot SDK 用板子系统镜像自带的
 # （/usr/include/hobot + /usr/hobot/lib），不需要另装
 conda install -c https://mirrors.ruis.ai/conda -c conda-forge \
-    cmake ninja cxx-compiler nlohmann_json tokenizers-cpp nanobind numpy
+    cmake ninja cxx-compiler nlohmann_json tokenizers-cpp nanobind numpy bpurt
 
 scripts/build.sh --python          # cmake + ninja；产物在 build/
 export PYTHONPATH="$PWD/python"     # 就地 import；或 scripts/build.sh --python --install
 ```
 
-一个 CMake 目标 `bllm::native`，只依赖板载通用 hobot 运行时（+ `tokenizers-cpp` 做字符串 I/O）：
+一个 CMake 目标 `bllm::native`，依赖 bpurt（`find_package(bpurt)`，必需）和板载通用 hobot 运行时
+（+ `tokenizers-cpp` 做字符串 I/O）：
 
 ```cmake
 find_package(bllm REQUIRED)
@@ -698,7 +707,7 @@ target_link_libraries(app PRIVATE bllm::native)
 
 Python 里 `import bllm` 在有无扩展时都能导入；`bllm.available_backends()` 返回 `("native",)` 或 `()`。
 
-加快 Qwen3.5 首字延迟的 CPU 算子（`libbllm_cpu_ops.so`）在 conda 包里是编好的。自己编它需要 hobot
+在 libdnn 上加快 Qwen3.5 首字延迟的 CPU 算子（`libbllm_cpu_ops.so`；bpurt 有自己的）在 conda 包里是编好的。自己编它需要 hobot
 的算子头文件（`ude/`、`hbtl/`），板子镜像里没有，在 OpenExplorer 工具链的
 `hbdk4_runtime_aarch64_unknown_linux_gnu_nash` wheel 里：解包后用
 `-DBLLM_HBTL_INCLUDE_DIR=<…/include>` 配置 CMake。没有这些头文件时其余部分照常编译；也可以用环境变量
@@ -731,7 +740,7 @@ Python 里 `import bllm` 在有无扩展时都能导入；`bllm.available_backen
 
 欢迎贡献 —— issue 与 pull request 皆可。完整指南见 [`CONTRIBUTING.zh.md`](CONTRIBUTING.zh.md)；要点：
 
-- **在任意机器开发，在板上构建与运行。** hobot 运行时只存在于 RDK 硬件上，所以 C++
+- **在任意机器开发，在板上构建与运行。** BPU 运行时只存在于 RDK 硬件上，所以 C++
   库、Python 扩展和板端测试必须在 S100 / S100P / S600 上构建执行；纯元数据的单测
   （`tests/test_modelmeta.py` 等）可在任意主机上跑。
 - **约定** —— 头文件 `.h`、实现 `.cc`，命名空间 `bllm`，错误经 `BLLM_CHECK(...)`；与周围

@@ -60,14 +60,15 @@ and the tool says so. The verdict (fits / tight / does not fit, the last with ex
 compares only the `.hbm` sizes, which is necessary, not sufficient: a graph also takes
 intermediate memory when it first runs, and BLLM its caches, several GiB more for a large model
 (the S600 Qwen3.5-4B package is 8.4 GiB of graphs and takes 18 GiB running). `--load` loads the
-model and runs every graph once, and reports exactly what this process took and what is left; a
-model that does not fit fails there (exit code 1). It takes tens of seconds for a large model.
-`--json` prints JSON.
+model and runs every graph once, and reports exactly what this process took, what is left and
+which BPU runtime (bpurt, or libdnn for a file bpurt refuses) ran each file; a model that does
+not fit fails there (exit code 1). It takes tens of seconds for a large model. `--json` prints
+JSON.
 
 **Watching it live: `bputop`.** Like `top` for the BPU: load per core with a history chart,
 clock and governor, temperature, BPU memory, and the processes holding it (BPU memory, CPU,
 host memory, whether they have the BPU open). It reads /proc and sysfs only — no hobot library,
-nothing submitted — and is installed with the package. `bputop --once` prints one snapshot,
+nothing submitted — and is installed with bpurt, BLLM's BPU runtime. `bputop --once` prints one snapshot,
 `--json` one as JSON; in the live view `s` changes the sort, `+` / `-` the interval, `q` quits.
 The load is the driver's own figure, an average over about the last second.
 

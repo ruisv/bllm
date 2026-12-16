@@ -7,6 +7,35 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以前一样，首字更早，BPU 内存更省。
+
+### 变更
+- **默认运行时改为 bpurt。** bpurt 自己读 `.hbm`、自己生成 BPU 任务、BPU 段之间的 CPU 节点用自己的
+  算子算，只经过板子的驱动库（libbpu），不用 libdnn、libhbrt4、libhbtl。贪心输出与 libdnn（加 BLLM 的
+  CPU 算子）逐 token 相同；文本会话里每个 token 的对数概率和每轮之后的全部缓存状态也相同。在 S100P
+  上验证了 Qwen3.5 0.8B / 2B / 4B（文本与图文），官方 LLM 2.0 的 Qwen3-0.6B、Qwen3-VL-2B（文本与图文）、
+  MiniCPM5-2B 和 Qwen3-ASR，Qwen2.5-Omni（文本与图文），嵌入模型（向量逐位相同）以及 π0.5 的三张图。
+  S100P 上实测（中位数，背靠背，libdnn → bpurt）：
+
+  | 模型 | 每块 prefill | 首字延迟 | decode | BPU 内存 |
+  |---|---|---|---|---|
+  | Qwen3.5-0.8B | 172 → 154 ms | 1.71 → 1.55 s | 19.07 → 19.26 tok/s | −114 MiB |
+  | Qwen3.5-2B | 194 → 177 ms | 1.93 → 1.77 s | 13.48 → 13.60 tok/s | −116 MiB |
+  | Qwen3.5-4B | 404 → 374 ms | 4.03 → 3.74 s | 6.28 → 6.32 tok/s | −312 MiB |
+  | Qwen3-0.6B（LLM 2.0） | 164 → 163 ms | 0.49 → 0.49 s | 40.5 → 41.5 tok/s | −2 MiB |
+  | MiniCPM5-2B（LLM 2.0） | 262 → 261 ms | 0.78 → 0.78 s | 29.0 → 29.9 tok/s | −9 MiB |
+
+  （Qwen3.5：每块 32 token，提示 300 token；LLM 2.0：每块 256 token，提示 600 token。）S600 上
+  Qwen3.5-4B 的 prefill 每块 186 ms，970 token 的提示加 96 token 的回答从 20.2 s 缩短到 12.7 s。
+- **bpurt 不支持的文件改由 libdnn 跑**，stderr 上有一行说明原因；互相传缓冲的图（文本模型的 decode 和
+  prefill）总在同一个运行时上。`BLLM_RUNTIME=dnn` 让本进程所有模型都跑在 libdnn 上。
+- `bllm.runtime_info()` 列出每个已加载文件的运行时（`models`）、默认运行时（`runtime`）和
+  `bpurt_library`；`bllm-bpu-mem --load` 和示例程序也会打印。
+- BLLM 的 CPU 算子（`libbllm_cpu_ops.so`）只给跑在 libdnn 上的模型用；`BLLM_CPU_OPS_THREADS` 两个运行时
+  都管。`set_bpu_priority` 映射到驱动的级别与 libdnn 相同（255、254、其余）。
+- **编译原生后端需要 bpurt**（`find_package(bpurt REQUIRED)`，单独安装的共享库）；`bllmConfig.cmake`
+  会替下游工程找到它。
+
 ### 修复
 - **`bllm-bpu-mem` 和 `bllm.bpu_memory()` 不再靠分配来测。** 以前把空闲 BPU 内存全部分配一遍来测，
   期间别的进程的分配都会失败；而跨区域的大块分配失败时，ION 的错误处理路径可能让内核崩溃（在一块
@@ -16,8 +45,9 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ### 新增
 - **`bputop`**：BPU 版的 `top`。每个核的负载和历史曲线、频率与调频策略、温度、BPU 内存，以及占着它的
-  进程。只读 /proc 和 sysfs，不依赖 hobot 库，随包安装；`--once` / `--json` 输出一次快照。
-- C++ 的 `bllm/bpu_status.h`：`bpuMemory()`、`bpuMemoryOf(pid)`、`bpuStatus()`，同样的数字，不依赖 hobot。
+  进程。只读 /proc 和 sysfs，不依赖 hobot 库，随 bpurt 安装；`--once` / `--json` 输出一次快照。
+- C++ 的 `bllm::bpuMemory()`、`bpuMemoryOf(pid)`、`bpuStatus()`（`bllm/runtime.h`），同样的数字，不依赖
+  hobot：用的是 bpurt 的（`bpurt/status.h`）。
 
 ### 变更
 - **`bllm.bpu_memory()` 返回的字典变了**：`regions`、`capacity`、`used`、`free`、`users`（谁占了多少）、

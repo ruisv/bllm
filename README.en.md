@@ -182,15 +182,18 @@ own is the same scripts with a different `--ckpt`.
 
 ## Relation to the official runtime
 
-BLLM's compute comes from the same D-Robotics BPU runtime (`hbDNN` / `hbUCP`), and
-it happily consumes officially released `.hbm` files — an official LLM 2.0 S100P package
-loads as unzipped, with output token-identical to the official runtime's. The table below
-compares **abstraction level and positioning**, not quality (against the official LLM
-2.0.0 S100 SDK):
+BLLM runs the same compiled `.hbm` files on the same BPU, through **bpurt**, its own BPU
+runtime: it parses the `.hbm`, builds the BPU tasks and runs the CPU nodes between them itself,
+and talks only to the board's driver library (`libbpu`). It happily consumes officially released
+`.hbm` files — an official LLM 2.0 S100P package loads as unzipped, with output token-identical
+to the official runtime's. A file bpurt does not support runs on the official runtime (`hbDNN` /
+`hbUCP`) instead, and `BLLM_RUNTIME=dnn` puts everything there; both give the same tokens. The
+table below compares **abstraction level and positioning**, not quality (against the official
+LLM 2.0.0 S100 SDK):
 
 | | Official OE-LLM 2.0 runtime | BLLM |
 |---|---|---|
-| Shape | a closed-source runtime library + sample programs | an open-source framework running directly on the generic hbDNN / hbUCP — **no extra LLM SDK** |
+| Shape | a closed-source runtime library + sample programs | an open-source framework on its own BPU runtime (bpurt), the generic hbDNN / hbUCP as fallback — **no extra LLM SDK** |
 | Interface | C++ API | C++17 library + Python bindings, task-style session API |
 | Loading a model | paths organised in a JSON config | `bllm.load(dir)`, official 2.0 packages as unzipped; `bllm-make-model-dir` writes manifests |
 | Model coverage | the officially released `.hbm`; Qwen3.5 and VLA are S600-only | the official S100P 2.0 packages (Qwen3-ASR included) and 1.0's Qwen2.5-Omni, **plus** Qwen3.5 hybrid SSM and GLM-Edge on S100 / S100P, and our own Qwen3.5-4B image-text package on S600 ([download](#2-get-a-model-one-minute)) |
@@ -214,16 +217,19 @@ into a product in minutes.**
    │  KV/SSM cache · vision tower · prefix cache · server  │
    └────────────────────────────────────────────────────┘
                               ↓
-          D-Robotics hobot runtime (official, generic)
-                       hbDNN · hbUCP
+        bpurt (BLLM's BPU runtime)  ·  hbDNN / hbUCP (official,
+                                       for files bpurt refuses)
+                              ↓
+          libbpu — the board's BPU driver library
                               ↓
                          BPU "Nash"
 ```
 
 The inference engine is self-built — decode loop, KV / SSM cache, sampler and
-tokenizer all live in BLLM — and underneath it depends only on the generic BPU
-runtime the board already ships. That is the same driver the vision stack uses,
-which is why the two can share a board and schedule against each other.
+tokenizer all live in BLLM — and so is the graph runtime under it: bpurt reads the `.hbm`
+itself and needs nothing from the board but its driver library. That is the same driver the
+vision stack uses, which is why the two can share a board and schedule against each other.
+`bllm.runtime_info()["models"]` says which runtime runs each loaded file.
 
 ## Quick start
 
@@ -235,10 +241,11 @@ On the board (aarch64, a conda env), install from our conda channel:
 conda install -c https://mirrors.ruis.ai/conda -c conda-forge bllm
 ```
 
-This pulls `bllm` (Python bindings), `libbllm` (C++ lib + headers + cmake config) and
-`tokenizers-cpp` (tokenization). The D-Robotics hobot runtime is **not** in the packages: BLLM
-links against the copy that ships with the board's OS image (`/usr/hobot/lib`), so the runtime
-always matches the board's firmware and BPU, and one package serves S100, S100P and S600.
+This pulls `bllm` (Python bindings), `libbllm` (C++ lib + headers + cmake config),
+`tokenizers-cpp` (tokenization) and `bpurt` (the BPU runtime, with `bputop`). The D-Robotics
+hobot runtime is **not** in the packages: BLLM links against the copy that ships with the board's
+OS image (`/usr/hobot/lib`), so the runtime always matches the board's firmware and BPU, and one
+package serves S100, S100P and S600.
 
 > The hobot runtime (`libdnn`, `libhbucp`, `libhbrt4`, …) and the device platform libraries it
 > uses (`libbpu`, `libhbmem`, …) come with the RDK OS image and must match the board's firmware,
@@ -246,7 +253,7 @@ always matches the board's firmware and BPU, and one package serves S100, S100P 
 > which brought an S100 SDK build of the runtime that shadowed the board's; upgrading removes
 > `hobot-dnn` from the environment. To see which runtime a process actually loaded, run
 > `python -c "import bllm; print(bllm.runtime_info())"` — `dnn_library` should be under
-> `/usr/hobot/lib`.
+> `/usr/hobot/lib`; `models` lists each loaded `.hbm` with the runtime running it.
 
 You also need a **one-time** ION carveout enlargement plus a reboot — model weights live in ION
 rather than process RSS, and the runtime **segfaults** on alloc if the carveout is too small:
@@ -258,8 +265,8 @@ sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # up to 4B on an 
 Not sure a model fits? `bllm-bpu-mem <model dir>` reads the free BPU memory (nothing is
 allocated; with sudo it counts every process) and checks each of the model's graphs against it;
 `--load` loads the model and runs it once, to measure what it really takes, intermediate memory
-included. `bputop` shows the BPU's load, memory and the processes using it live, like `top` (see
-[`docs/MODELS.en.md`](docs/MODELS.en.md)).
+included. `bputop` (installed with bpurt) shows the BPU's load, memory and the processes using
+it live, like `top` (see [`docs/MODELS.en.md`](docs/MODELS.en.md)).
 
 Performance mode depends on the board: on an S100P write two registers once per boot, on an
 S600 check that the BPU clock governor is `performance` (see
@@ -691,8 +698,10 @@ text after an image gains the same way.
 **Time to first token on long prompts (0.11.0).** The prefill graph leaves hundreds of small
 matrix products per chunk on the CPU, which the hobot runtime computes on one core. From 0.11.0
 BLLM brings a faster kernel and switches it on by itself, for the packages you already have too;
-`bllm.runtime_info()["cpu_ops"]` says whether it is in use. Greedy, 48-token replies, prompts of
-400–800 tokens:
+`bllm.runtime_info()["cpu_ops"]` says whether it is in use. (Since bpurt became the default
+runtime that kernel serves only files on libdnn: bpurt runs those nodes on its own kernels, with
+the same results, and its prefill is another 7–11% faster, see the CHANGELOG.) Greedy, 48-token
+replies, prompts of 400–800 tokens:
 
 | model | board | 0.10.3 | 0.11.0 |
 |---|---|---|---|
@@ -735,8 +744,9 @@ repo consumes a finished `.hbm` + tokenizer config. Prebuilt packages: see
 
 ## Capabilities
 
-- **Native BPU inference** — drives `.hbm` directly on the generic hbDNN / hbUCP stack
-  (same BPU driver the vision stack uses).
+- **Native BPU inference** — drives `.hbm` directly on bpurt, BLLM's own BPU runtime over the
+  board's driver library (the one the vision stack uses), with the generic hbDNN / hbUCP for any
+  file bpurt refuses.
 - **Dense + hybrid** — Qwen2.5 / DeepSeek-R1-Distill / InternLM2 / GLM-Edge / Phi-4-mini
   dense text models, plus **Qwen3.5 hybrid Gated-DeltaNet/SSM** (strict 100% on the BPU).
 - **Multimodal** — Qwen2.5-Omni text + image + audio + video, and **Qwen3.5 image+text**
@@ -774,14 +784,14 @@ git clone https://github.com/ruisv/bllm.git && cd bllm
 # build dependencies (example, from our conda channel); the hobot SDK is the one in the
 # board's OS image (/usr/include/hobot + /usr/hobot/lib), nothing to install
 conda install -c https://mirrors.ruis.ai/conda -c conda-forge \
-    cmake ninja cxx-compiler nlohmann_json tokenizers-cpp nanobind numpy
+    cmake ninja cxx-compiler nlohmann_json tokenizers-cpp nanobind numpy bpurt
 
 scripts/build.sh --python          # cmake + ninja; artifacts in build/
 export PYTHONPATH="$PWD/python"     # import in-tree; or scripts/build.sh --python --install
 ```
 
-One CMake target, `bllm::native`, needing only the board's generic hobot runtime (plus
-`tokenizers-cpp` for string I/O):
+One CMake target, `bllm::native`, needing bpurt (`find_package(bpurt)`, required) and the
+board's generic hobot runtime (plus `tokenizers-cpp` for string I/O):
 
 ```cmake
 find_package(bllm REQUIRED)
@@ -791,8 +801,8 @@ target_link_libraries(app PRIVATE bllm::native)
 In Python, `import bllm` works whether or not the extension is built;
 `bllm.available_backends()` returns `("native",)` or `()`.
 
-The CPU kernels that shorten Qwen3.5's time to first token (`libbllm_cpu_ops.so`) come built in
-the conda package. Building them yourself takes the hobot kernel headers (`ude/`, `hbtl/`), which
+The CPU kernels that shorten Qwen3.5's time to first token on libdnn (`libbllm_cpu_ops.so`;
+bpurt has its own) come built in the conda package. Building them yourself takes the hobot kernel headers (`ude/`, `hbtl/`), which
 the board image does not have; they are in the OpenExplorer toolchain's
 `hbdk4_runtime_aarch64_unknown_linux_gnu_nash` wheel. Unpack it and configure with
 `-DBLLM_HBTL_INCLUDE_DIR=<.../include>`. Without the headers everything else builds as usual, and
@@ -827,7 +837,7 @@ Join the **BPU tech chat group** to discuss RDK / BPU on-device deployment and t
 Contributions welcome — issues and pull requests alike. See [`CONTRIBUTING.md`](CONTRIBUTING.md);
 in brief:
 
-- **Develop anywhere, build & run on the board.** The hobot runtime exists only on RDK
+- **Develop anywhere, build & run on the board.** The BPU runtimes exist only on RDK
   hardware, so the C++ library, the Python extension and the board tests must build and run
   on an S100 / S100P / S600; the pure-metadata unit tests (`tests/test_modelmeta.py` etc.) run
   on any host.

@@ -8,6 +8,41 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+BLLM runs its graphs on bpurt, its own BPU runtime: the same tokens as before, the first token
+sooner, less BPU memory.
+
+### Changed
+- **bpurt is the default runtime.** bpurt reads the `.hbm` itself, builds the BPU tasks, runs the
+  CPU nodes between BPU segments on its own kernels and talks only to the board's driver library
+  (libbpu); libdnn, libhbrt4 and libhbtl are not involved. Greedy output is token-identical to
+  libdnn with BLLM's CPU kernels; in text sessions so are the log-probabilities of every token
+  and the whole cache state after every turn. Checked on an S100P with Qwen3.5 0.8B / 2B / 4B (text and image),
+  the official LLM 2.0 Qwen3-0.6B, Qwen3-VL-2B (text and image), MiniCPM5-2B and Qwen3-ASR,
+  Qwen2.5-Omni (text and image), the embedder (identical vectors) and π0.5's three graphs.
+  Measured on an S100P (median, back to back, libdnn → bpurt):
+
+  | model | prefill chunk | time to first token | decode | BPU memory |
+  |---|---|---|---|---|
+  | Qwen3.5-0.8B | 172 → 154 ms | 1.71 → 1.55 s | 19.07 → 19.26 tok/s | −114 MiB |
+  | Qwen3.5-2B | 194 → 177 ms | 1.93 → 1.77 s | 13.48 → 13.60 tok/s | −116 MiB |
+  | Qwen3.5-4B | 404 → 374 ms | 4.03 → 3.74 s | 6.28 → 6.32 tok/s | −312 MiB |
+  | Qwen3-0.6B (LLM 2.0) | 164 → 163 ms | 0.49 → 0.49 s | 40.5 → 41.5 tok/s | −2 MiB |
+  | MiniCPM5-2B (LLM 2.0) | 262 → 261 ms | 0.78 → 0.78 s | 29.0 → 29.9 tok/s | −9 MiB |
+
+  (Qwen3.5: a 32-token chunk, a 300-token prompt; LLM 2.0: a 256-token chunk, a 600-token
+  prompt.) On an S600 the Qwen3.5-4B prefill takes 186 ms a chunk, and a 970-token prompt with
+  a 96-token reply takes 12.7 s instead of 20.2 s.
+- **A file bpurt does not support runs on libdnn**, with one line on stderr giving the reason;
+  graphs that pass buffers to each other (a text model's decode and prefill) always share one
+  runtime. `BLLM_RUNTIME=dnn` puts every model of the process on libdnn.
+- `bllm.runtime_info()` names the runtime of every loaded file (`models`), the default
+  (`runtime`) and `bpurt_library`; `bllm-bpu-mem --load` and the example programs print it too.
+- BLLM's CPU kernels (`libbllm_cpu_ops.so`) serve models on libdnn only; `BLLM_CPU_OPS_THREADS`
+  sets the CPU threads on both runtimes. `set_bpu_priority` maps onto the driver's levels as
+  libdnn does (255, 254, everything below).
+- **Building the native backend needs bpurt** (`find_package(bpurt REQUIRED)`, a shared library
+  installed on its own); `bllmConfig.cmake` finds it for downstream projects.
+
 ### Fixed
 - **`bllm-bpu-mem` and `bllm.bpu_memory()` no longer allocate to measure.** They found the free
   BPU memory by allocating every free block, which made any other process's allocation fail
@@ -20,9 +55,9 @@ All notable changes to BLLM are documented here. The format follows
 ### Added
 - **`bputop`**: like `top` for the BPU. Load per core with a history chart, clock and governor,
   temperature, BPU memory, and the processes holding it. Reads /proc and sysfs only, needs no
-  hobot library, installed with the package; `--once` / `--json` for one snapshot.
-- C++ `bllm/bpu_status.h`: `bpuMemory()`, `bpuMemoryOf(pid)` and `bpuStatus()`, the same
-  numbers, with no hobot dependency.
+  hobot library; it comes with bpurt; `--once` / `--json` for one snapshot.
+- C++ `bllm::bpuMemory()`, `bpuMemoryOf(pid)` and `bpuStatus()` (`bllm/runtime.h`), the same
+  numbers, with no hobot dependency: bpurt's (`bpurt/status.h`).
 
 ### Changed
 - **`bllm.bpu_memory()` returns a different dict**: `regions`, `capacity`, `used`, `free`,
