@@ -92,10 +92,10 @@ inline int16_t quantS16Div(float v, float scale) {
 // Decided per PackedHbm, i.e. per set of files a model loads together:
 //   * BLLM_RUNTIME=dnn in the environment: libdnn, for every model of the process;
 //   * otherwise bpurt, unless it refuses one of the files (bpurt::Model::describe lists why,
-//     or the board cannot run it); then all of that set run on libdnn, with one line on
-//     stderr giving the reason. Graphs that hand buffers to each other — a text model's
-//     decode and prefill, which share their caches — are always in one set, because neither
-//     runtime can use the other's buffers.
+//     the board's march and core count included, before anything is loaded); then all of
+//     that set run on libdnn, with one line on stderr giving the reason. Graphs that hand
+//     buffers to each other — a text model's decode and prefill, which share their caches —
+//     are always in one set, because neither runtime can use the other's buffers.
 enum class Runtime { Dnn, Bpurt };
 const char* runtimeName(Runtime r);   // "dnn" / "bpurt"
 
@@ -403,8 +403,9 @@ std::vector<uint8_t> mropeAxisMap(int half, const std::vector<int>& section, boo
 
 // The description JSON a toolchain embedded in an `.hbm` (official LLM 2.0 language
 // graphs carry every HF config file plus a `horizon` section there; most other
-// `.hbm` carry none, which comes back as ""). Loads the file on libdnn to read it — about
-// a second for a GB-scale model — so callers cache what they derive from it.
+// `.hbm` carry none, which comes back as ""), exactly what libdnn's hbDNNGetHBMDesc returns.
+// Read from the file by bpurt, without loading it into BPU memory. `index` is the file's
+// place in a set loaded together, which for one file is 0.
 std::string readHbmDesc(const std::string& path, int index = 0);
 
 // An mrope position: (temporal, height, width). Plain-rope tokens set all three

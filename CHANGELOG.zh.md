@@ -29,8 +29,10 @@ BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以�
   Qwen3.5-4B 的 prefill 每块 186 ms，970 token 的提示加 96 token 的回答从 20.2 s 缩短到 12.7 s。
 - **bpurt 不支持的文件改由 libdnn 跑**，stderr 上有一行说明原因；互相传缓冲的图（文本模型的 decode 和
   prefill）总在同一个运行时上。`BLLM_RUNTIME=dnn` 让本进程所有模型都跑在 libdnn 上。
-- `bllm.runtime_info()` 列出每个已加载文件的运行时（`models`）、默认运行时（`runtime`）和
-  `bpurt_library`；`bllm-bpu-mem --load` 和示例程序也会打印。
+- `bllm.runtime_info()` 列出每个已加载文件的运行时（`models`）、默认运行时（`runtime`）、
+  `bpurt_version` 和 `bpurt_library`；`bllm-bpu-mem --load` 和示例程序也会打印。
+- 读官方 LLM 2.0 包的配置（`read_hbm_desc`，`bllm.load()` 第一次见到这个包时读一次）不再把模型加载进
+  BPU 内存：bpurt 直接从文件里读描述。
 - BLLM 的 CPU 算子（`libbllm_cpu_ops.so`）只给跑在 libdnn 上的模型用；`BLLM_CPU_OPS_THREADS` 两个运行时
   都管。`set_bpu_priority` 映射到驱动的级别与 libdnn 相同（255、254、其余）。
 - **编译原生后端需要 bpurt**（`find_package(bpurt REQUIRED)`，单独安装的共享库）；`bllmConfig.cmake`

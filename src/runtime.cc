@@ -34,6 +34,7 @@ RuntimeInfo runtimeInfo() {
   info.ucp_version = orEmpty(hbUCPGetVersion());
   info.soc_name = orEmpty(hbUCPGetSocName());
   info.dnn_library = libraryOf(reinterpret_cast<void*>(&hbDNNGetVersion));
+  info.bpurt_version = orEmpty(bpurt::version());
   info.bpurt_library = libraryOf(reinterpret_cast<void*>(&bpurt::priorityFromUcp));
   info.cpu_ops = native_detail::cpuOpsStatus();
   try {

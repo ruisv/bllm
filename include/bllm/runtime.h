@@ -33,6 +33,7 @@ struct RuntimeInfo {
   std::string dnn_library;    ///< path libdnn was loaded from ("" if unknown)
   std::string cpu_ops;        ///< BLLM's CPU kernels in libdnn: "on", or "off: <why>" (enableCpuOps())
   std::string runtime;        ///< where models load from now on: "bpurt", or "dnn" (BLLM_RUNTIME=dnn)
+  std::string bpurt_version;  ///< bpurt::version() of the libbpurt loaded, "major.minor.patch"
   std::string bpurt_library;  ///< path libbpurt was loaded from ("" if unknown)
   std::vector<ModelRuntime> models;  ///< every .hbm loaded right now
 };

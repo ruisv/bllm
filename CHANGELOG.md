@@ -36,7 +36,11 @@ sooner, less BPU memory.
   graphs that pass buffers to each other (a text model's decode and prefill) always share one
   runtime. `BLLM_RUNTIME=dnn` puts every model of the process on libdnn.
 - `bllm.runtime_info()` names the runtime of every loaded file (`models`), the default
-  (`runtime`) and `bpurt_library`; `bllm-bpu-mem --load` and the example programs print it too.
+  (`runtime`), `bpurt_version` and `bpurt_library`; `bllm-bpu-mem --load` and the example
+  programs print it too.
+- Reading an official LLM 2.0 package's configuration (`read_hbm_desc`, done once when
+  `bllm.load()` first sees the package) no longer loads the model into BPU memory: bpurt reads
+  the description from the file.
 - BLLM's CPU kernels (`libbllm_cpu_ops.so`) serve models on libdnn only; `BLLM_CPU_OPS_THREADS`
   sets the CPU threads on both runtimes. `set_bpu_priority` maps onto the driver's levels as
   libdnn does (255, 254, everything below).

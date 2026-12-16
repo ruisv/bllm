@@ -950,7 +950,7 @@ def runtime_info() -> dict:
     - ``runtime``: where models load from now on, ``"bpurt"`` or ``"dnn"``.
     - ``models``: every ``.hbm`` loaded right now, ``[{path, runtime, reason}]``; ``reason``
       says why a file is on libdnn (``""`` on bpurt).
-    - ``bpurt_library``: the file libbpurt was loaded from.
+    - ``bpurt_version``, ``bpurt_library``: the libbpurt loaded and the file it came from.
     - libdnn's: ``dnn_version``, ``ucp_version``, ``soc_name``, ``dnn_library`` -- the file
       libdnn was resolved from, normally under ``/usr/hobot/lib``. BLLM links against the
       hobot SDK that ships with the board's OS image rather than bundling one; a path

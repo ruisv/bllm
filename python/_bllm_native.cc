@@ -47,6 +47,7 @@ NB_MODULE(_bllm_native, m) {
         d["dnn_library"] = r.dnn_library;
         d["cpu_ops"] = r.cpu_ops;
         d["runtime"] = r.runtime;
+        d["bpurt_version"] = r.bpurt_version;
         d["bpurt_library"] = r.bpurt_library;
         nb::list models;
         for (const auto& x : r.models) {
@@ -61,8 +62,9 @@ NB_MODULE(_bllm_native, m) {
       },
       "The BPU runtimes this process uses: runtime (\"bpurt\", or \"dnn\" with "
       "BLLM_RUNTIME=dnn), models (every .hbm loaded now: path, runtime, reason it is on "
-      "libdnn), bpurt_library; and libdnn's: dnn_version, ucp_version, soc_name, dnn_library "
-      "(normally under /usr/hobot/lib) and cpu_ops (\"on\", or \"off: <why>\").");
+      "libdnn), bpurt_version, bpurt_library; and libdnn's: dnn_version, ucp_version, "
+      "soc_name, dnn_library (normally under /usr/hobot/lib) and cpu_ops (\"on\", or "
+      "\"off: <why>\").");
 
   m.def(
       "bpu_memory",
@@ -108,7 +110,8 @@ NB_MODULE(_bllm_native, m) {
 
   m.def("read_hbm_desc", &bllm::readHbmDesc, "path"_a, "index"_a = 0,
         "The description JSON embedded in an .hbm (\"\" if it has none). Official LLM 2.0 "
-        "language graphs carry their HF configs + tokenizer here. Loads the file, ~1 s.");
+        "language graphs carry their HF configs + tokenizer here. Read from the file; the "
+        "model is not loaded.");
 
   m.def(
       "resize_cubic_cv",

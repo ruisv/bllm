@@ -25,11 +25,12 @@ def test_runtime_info_names_the_loaded_runtime():
     info = bllm.runtime_info()
     print(info)
     assert set(info) == {"dnn_version", "ucp_version", "soc_name", "dnn_library", "cpu_ops",
-                         "runtime", "bpurt_library", "models"}
+                         "runtime", "bpurt_version", "bpurt_library", "models"}
     assert info["cpu_ops"] == "on" or info["cpu_ops"].startswith("off: ")
     want = "dnn" if os.environ.get("BLLM_RUNTIME") == "dnn" else "bpurt"
     assert info["runtime"] == want
     assert os.path.basename(info["bpurt_library"]).startswith("libbpurt.so"), info
+    assert len(info["bpurt_version"].split(".")) == 3, info
     for m in info["models"]:
         assert set(m) == {"path", "runtime", "reason"} and m["runtime"] in ("bpurt", "dnn")
     assert info["dnn_version"] and info["ucp_version"]

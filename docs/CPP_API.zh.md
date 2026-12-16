@@ -50,7 +50,7 @@ hobot 运行时**不随 BLLM 分发**：`libbllm` 链接板子系统镜像里的
 #include "bllm/runtime.h"
 
 const bllm::RuntimeInfo r = bllm::runtimeInfo();
-// r.runtime —— "bpurt"，设了 BLLM_RUNTIME=dnn 时是 "dnn"；r.bpurt_library
+// r.runtime —— "bpurt"，设了 BLLM_RUNTIME=dnn 时是 "dnn"；r.bpurt_version、r.bpurt_library
 // r.models —— 当前已加载的每个 .hbm：{path、runtime（"bpurt" / "dnn"）、为什么在 libdnn 上}
 // r.dnn_version、r.ucp_version、r.soc_name（"D-Robotics RDK S100P V1P0"），以及
 // r.dnn_library —— libdnn 是从哪个文件解析来的，通常位于 /usr/hobot/lib 下

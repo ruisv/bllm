@@ -43,7 +43,7 @@ BPU 段之间的 CPU 节点用自己的算子算，只经过板子的驱动库�
 - `runtime`：之后加载的模型走哪个运行时 —— `"bpurt"`，设了 `BLLM_RUNTIME=dnn` 时是 `"dnn"`。
 - `models`：当前已加载的每个 `.hbm`，`[{path, runtime, reason}]`；`reason` 说明为什么在 libdnn 上
   （在 bpurt 上时为 `""`）。
-- `bpurt_library`：libbpurt 是从哪个文件加载的。
+- `bpurt_version`、`bpurt_library`：加载的 libbpurt 的版本，以及它是从哪个文件加载的。
 - `dnn_version`、`ucp_version`、`soc_name` 和 `dnn_library` —— libdnn 是从哪个文件解析来的。
   BLLM 链接板子系统镜像自带的 SDK，所以这个路径通常位于 `/usr/hobot/lib` 下；在别处就说明另有
   一份 SDK 挡住了板上的那份，而这单从结果上看不出来。

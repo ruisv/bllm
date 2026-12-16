@@ -57,7 +57,7 @@ runtime runs each model, and which libdnn a process loaded:
 #include "bllm/runtime.h"
 
 const bllm::RuntimeInfo r = bllm::runtimeInfo();
-// r.runtime — "bpurt", or "dnn" with BLLM_RUNTIME=dnn; r.bpurt_library
+// r.runtime — "bpurt", or "dnn" with BLLM_RUNTIME=dnn; r.bpurt_version, r.bpurt_library
 // r.models — every .hbm loaded now: {path, runtime ("bpurt" / "dnn"), reason it is on libdnn}
 // r.dnn_version, r.ucp_version, r.soc_name ("D-Robotics RDK S100P V1P0"), and
 // r.dnn_library — the file libdnn was resolved from, normally under /usr/hobot/lib

@@ -48,7 +48,7 @@ other (a text model's decode and prefill) always share one runtime. The two give
 - `runtime`: where models load from now on — `"bpurt"`, or `"dnn"` with `BLLM_RUNTIME=dnn`.
 - `models`: every `.hbm` loaded right now, `[{path, runtime, reason}]`; `reason` says why a file
   is on libdnn (`""` on bpurt).
-- `bpurt_library`: the file libbpurt was loaded from.
+- `bpurt_version`, `bpurt_library`: the version of libbpurt loaded and the file it came from.
 - `dnn_version`, `ucp_version`, `soc_name` and `dnn_library` — the file libdnn was resolved
   from. BLLM links against the SDK that ships with the board's OS image, so that path is
   normally under `/usr/hobot/lib`; anywhere else means another copy of the SDK is shadowing the

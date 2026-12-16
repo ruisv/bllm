@@ -82,7 +82,8 @@ std::string refusal(const std::vector<std::string>& files, size_t k, const std::
          (graph.empty() ? "" : "graph " + graph + ": ") + why;
 }
 
-// Why bpurt cannot run these files, from the files alone ("" when it can).
+// Why bpurt cannot run these files on this board, from the files alone, nothing loaded
+// ("" when it can).
 std::string refusalOf(const std::vector<std::string>& files) {
   for (size_t k = 0; k < files.size(); ++k) {
     std::vector<bpurt::GraphInfo> graphs;
@@ -201,22 +202,12 @@ void PackedHbm::load(const std::vector<std::string>& files) {
   if (rt == Runtime::Bpurt) {
     why = refusalOf(files);
     if (why.empty()) {
-      // What the board itself can run is known only once a model is open (bpurt checks the
-      // file's march and core count against the board there). A failure to load — memory —
-      // is an error, not a reason to try the other runtime, which needs the same memory.
+      // A failure to load — memory — is an error, not a reason to try the other runtime,
+      // which needs the same memory.
       std::vector<std::shared_ptr<bpurt::Model>> models;
       for (const auto& f : files) models.push_back(bpurt::Model::open(f));
-      for (size_t k = 0; k < models.size() && why.empty(); ++k)
-        for (const auto& g : models[k]->graphNames()) {
-          const bpurt::GraphInfo info = models[k]->info(g);
-          if (!info.unsupported.empty()) {
-            why = refusal(files, k, g, joined(info.unsupported));
-            break;
-          }
-        }
-      if (why.empty()) models_ = std::move(models);
-    }
-    if (!why.empty()) {
+      models_ = std::move(models);
+    } else {
       rt = Runtime::Dnn;
       std::string what = baseName(files[0]);
       if (files.size() > 1) what += " (+" + std::to_string(files.size() - 1) + " more)";
@@ -639,21 +630,13 @@ void Graph::readRowsF32As(int i, float* dst, int64_t rows, int64_t cols) const {
 }  // namespace native_detail
 
 std::string readHbmDesc(const std::string& path, int index) {
-  // bpurt does not read the file-level description (hbDNNGetHBMDesc's): libdnn it is,
-  // whatever runtime the model itself will run on.
-  std::vector<const char*> files{path.c_str()};
-  hbDNNPackedHandle_t h = nullptr;
-  native_detail::check(native_detail::loadHbmFiles(&h, files.data(), 1),
-                       "hbDNNInitializeFromFiles");
-  const char* desc = nullptr;
-  uint32_t size = 0;
-  int32_t type = 0;
-  const int32_t rc = hbDNNGetHBMDesc(&desc, &size, &type, h, index);
-  std::string s;
-  if (rc == 0 && desc && size > 0) s.assign(desc, size);
-  hbDNNRelease(h);
-  native_detail::check(rc, "hbDNNGetHBMDesc");
-  // `size` may count a trailing NUL; the JSON never contains one.
+  if (index != 0)
+    throw std::runtime_error("[native] readHbmDesc: one file has one description (index 0), "
+                             "asked for " + std::to_string(index));
+  if (access(path.c_str(), R_OK) != 0) throw std::runtime_error("[native] cannot read " + path);
+  // Whatever runtime the model itself will run on: this parses the file, loads nothing.
+  std::string s = bpurt::Model::fileDescription(path);
+  // The JSON never contains a NUL; drop any the file kept at its end.
   while (!s.empty() && s.back() == '\0') s.pop_back();
   return s;
 }

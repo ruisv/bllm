@@ -8,6 +8,8 @@ then). Board only; each case skips without the model it needs:
     BLLM_TEST_OFFICIAL_DIR    an official LLM 2.0 text package (the dense engine)
     BLLM_TEST_REFUSED_HBM     an .hbm bpurt refuses (e.g. a CPU operator it has no kernel
                               for), with BLLM_TEST_REFUSED_GRAPH its graph name
+    BLLM_TEST_OFFICIAL_VLM_DIR  an official LLM 2.0 package with a vision tower (for the
+                              description check; the text package works too)
 """
 
 import json
@@ -106,3 +108,34 @@ def test_a_refused_file_runs_on_libdnn():
     print("\n  " + "\n  ".join(said))
     assert len(said) == 1
     assert ", on dnn" in p.stdout
+
+
+def test_reading_an_official_description_loads_nothing():
+    """read_hbm_desc() reads the description an official language .hbm carries from the file:
+    the process holds no BPU memory before or after, and a tower file reads too."""
+    pkg = os.environ.get("BLLM_TEST_OFFICIAL_VLM_DIR") or os.environ.get("BLLM_TEST_OFFICIAL_DIR")
+    if not pkg:
+        pytest.skip("set BLLM_TEST_OFFICIAL_VLM_DIR or BLLM_TEST_OFFICIAL_DIR")
+    from bllm._modelmeta import find_official_package
+    files = find_official_package(pkg)
+    code = r"""
+import json, os, sys
+from bllm._bllm_native import bpu_memory_of, read_hbm_desc
+pid = os.getpid()
+before = bpu_memory_of(pid)
+lang = read_hbm_desc(sys.argv[1])
+tower = read_hbm_desc(sys.argv[2]) if sys.argv[2] else None
+print("RESULT" + json.dumps(dict(before=before, after=bpu_memory_of(pid), keys=sorted(json.loads(lang)),
+                                 size=len(lang), tower=tower)))
+"""
+    tower = str(files["vision"] or files["audio"] or "")
+    p = subprocess.run([sys.executable, "-c", code, str(files["language"]), tower],
+                       capture_output=True, text=True, timeout=120)
+    line = next((l for l in p.stdout.splitlines() if l.startswith("RESULT")), None)
+    assert p.returncode == 0 and line, p.stdout[-2000:] + p.stderr[-2000:]
+    r = json.loads(line[len("RESULT"):])
+    print(f"\n  {r['size']} bytes of description; BPU memory held {r['before']} -> {r['after']}")
+    assert r["before"] == 0 and r["after"] == 0
+    assert "horizon" in r["keys"]
+    if tower:
+        assert isinstance(r["tower"], str)
