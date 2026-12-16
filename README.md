@@ -194,7 +194,7 @@ token 相同。下表比较的是**抽象层次与定位**，不是优劣（对�
    │  视觉塔与多模态 · 前缀缓存 · HTTP 服务          │
    └───────────────────────────────────────────────┘
                           ↓
-     bpurt（BLLM 的 BPU 运行时） · hbDNN / hbUCP（官方，
+     bpurt（BLLM 与 BCDL 共用的 BPU 运行时） · hbDNN / hbUCP（官方，
                                    跑 bpurt 拒绝的文件）
                           ↓
             libbpu —— 板子的 BPU 驱动库
@@ -660,7 +660,7 @@ token 一步一步喂**，每一步都要把整个模型的权重从内存读一
 
 ## 能力清单
 
-- **原生 BPU 推理**：直接驱动 `.hbm`，跑在 BLLM 自己的 BPU 运行时 bpurt 上（只经过板子的驱动库，
+- **原生 BPU 推理**：直接驱动 `.hbm`，跑在 BLLM 与 BCDL 共用的 BPU 运行时 bpurt 上（只经过板子的驱动库，
   和视觉共用同一 BPU 驱动），bpurt 拒绝的文件由通用 hbDNN / hbUCP 跑。
 - **稠密 + 混合架构**：Qwen2.5 / DeepSeek-R1-Distill / InternLM2 / GLM-Edge / Phi-4-mini 等稠密文本模型，
   以及 **Qwen3.5 混合 Gated-DeltaNet/SSM**（严格 100% 落 BPU）。

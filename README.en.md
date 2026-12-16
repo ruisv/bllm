@@ -217,7 +217,7 @@ into a product in minutes.**
    │  KV/SSM cache · vision tower · prefix cache · server  │
    └────────────────────────────────────────────────────┘
                               ↓
-        bpurt (BLLM's BPU runtime)  ·  hbDNN / hbUCP (official,
+        bpurt (the BPU runtime BLLM and BCDL share)  ·  hbDNN / hbUCP (official,
                                        for files bpurt refuses)
                               ↓
           libbpu — the board's BPU driver library
@@ -744,7 +744,7 @@ repo consumes a finished `.hbm` + tokenizer config. Prebuilt packages: see
 
 ## Capabilities
 
-- **Native BPU inference** — drives `.hbm` directly on bpurt, BLLM's own BPU runtime over the
+- **Native BPU inference** — drives `.hbm` directly on bpurt, the BPU runtime BLLM and BCDL share over the
   board's driver library (the one the vision stack uses), with the generic hbDNN / hbUCP for any
   file bpurt refuses.
 - **Dense + hybrid** — Qwen2.5 / DeepSeek-R1-Distill / InternLM2 / GLM-Edge / Phi-4-mini

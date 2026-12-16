@@ -1,6 +1,6 @@
 """BLLM — BPU LLM runtime for RDK S100 (Python API).
 
-One engine: the self-built native one, on the BPU through bpurt (BLLM's own BPU runtime; the
+One engine: the self-built native one, on the BPU through bpurt (the BPU runtime BLLM and BCDL share; the
 vendor's libdnn for any file bpurt refuses). ``bllm.load(path)`` loads any model — a
 native ``model.json`` package, or a bare ``.hbm`` + a tokenizer dir (an OE-LLM package,
 whose manifest is synthesized on the fly) — and hands back a uniform chat/stream session.

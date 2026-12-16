@@ -60,7 +60,7 @@ Model bllm-qwen3.5-2b/s100p/ctx4k
 
 **实时看：`bputop`。** BPU 版的 `top`：每个核的负载和历史曲线、频率与调频策略、温度、BPU 内存，
 以及占着它的进程（BPU 内存、CPU、主机内存、是否打开了 BPU）。只读 /proc 和 sysfs —— 不依赖
-hobot 库，也不提交任何任务 —— 随 BLLM 的 BPU 运行时 bpurt 安装。`bputop --once` 打印一次快照，`--json` 输出 JSON；
+hobot 库，也不提交任何任务 —— 随 BLLM 与 BCDL 共用的 BPU 运行时 bpurt 安装。`bputop --once` 打印一次快照，`--json` 输出 JSON；
 实时界面里 `s` 切换排序，`+` / `-` 调刷新间隔，`q` 退出。负载是驱动自己统计的，约为最近一秒的平均。
 
 性能模式按板子设，三块板做法不同：

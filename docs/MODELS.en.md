@@ -68,7 +68,7 @@ JSON.
 **Watching it live: `bputop`.** Like `top` for the BPU: load per core with a history chart,
 clock and governor, temperature, BPU memory, and the processes holding it (BPU memory, CPU,
 host memory, whether they have the BPU open). It reads /proc and sysfs only — no hobot library,
-nothing submitted — and is installed with bpurt, BLLM's BPU runtime. `bputop --once` prints one snapshot,
+nothing submitted — and is installed with bpurt, the BPU runtime BLLM and BCDL share. `bputop --once` prints one snapshot,
 `--json` one as JSON; in the live view `s` changes the sort, `+` / `-` the interval, `q` quits.
 The load is the driver's own figure, an average over about the last second.
 
