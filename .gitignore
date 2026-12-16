@@ -35,6 +35,7 @@ docs/BEING_H05_PLAN.md
 docs/LLM2_COMPAT_PLAN.md
 docs/ASR_PLAN.md
 docs/S600_CONVERT.md
+docs/RT_PLAN.md
 # architecture decision records — internal, only results are published (private)
 docs/adr/
 # any *.local override files
