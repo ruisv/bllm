@@ -255,9 +255,11 @@ rather than process RSS, and the runtime **segfaults** on alloc if the carveout 
 sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # up to 4B on an S100P (Qwen3.5-4B: the 2026-12 packages); bpu_first for 7B and the S600 4B
 ```
 
-Not sure a model fits? `bllm-bpu-mem <model dir>` measures the free BPU memory and checks each
-of the model's graphs against it; `--load` loads the model and runs it once, to measure what it
-really takes, intermediate memory included (see [`docs/MODELS.en.md`](docs/MODELS.en.md)).
+Not sure a model fits? `bllm-bpu-mem <model dir>` reads the free BPU memory (nothing is
+allocated; with sudo it counts every process) and checks each of the model's graphs against it;
+`--load` loads the model and runs it once, to measure what it really takes, intermediate memory
+included. `bputop` shows the BPU's load, memory and the processes using it live, like `top` (see
+[`docs/MODELS.en.md`](docs/MODELS.en.md)).
 
 Performance mode depends on the board: on an S100P write two registers once per boot, on an
 S600 check that the BPU clock governor is `performance` (see

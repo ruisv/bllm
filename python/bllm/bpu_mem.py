@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""How much BPU memory is free, and whether a model fits in it.
+"""How much BPU memory is in use, by whom, and whether a model fits in the rest.
 
-A graph's weights are loaded as one allocation, so a model fits when its largest .hbm is no
-bigger than the largest free block and all its graphs together fit in the total. Both come
-out of the ION regions the board's device tree reserves; the rest of system memory is out of
-the BPU's reach, however much of it is free. The regions are resized with
+BPU memory comes out of the ION regions the board's device tree reserves; the rest of system
+memory is out of the BPU's reach, however much of it is free. The regions are resized with
 `sudo hb_switch_ion.sh <balanced|bpu_first|cpu_first|default>` and a reboot.
 
 Ships with the package, so `conda install bllm` puts it on PATH:
 
-    bllm-bpu-mem                      # the board's ION regions and the free BPU memory
+    bllm-bpu-mem                      # the ION regions, who holds BPU memory, what is free
     bllm-bpu-mem <model dir>          # ... and whether that model fits
     bllm-bpu-mem <model dir> --json   # the same as JSON
     bllm-bpu-mem <model dir> --load   # load it and run every graph once: what it really takes
 
-The .hbm sizes are only part of it. A graph also takes intermediate and temporary memory
-when it first runs, and BLLM its caches: the S600 Qwen3.5-4B package is 8.4 GiB of graphs
-and 16 GiB running. So without --load "fits" means the graphs fit, which is necessary, not
-sufficient; --load (tens of seconds for a large model) answers the question itself.
+Nothing is allocated to find out: every BPU buffer is an ION buffer, and the kernel lists the
+ones each process holds. As a regular user only your own processes can be inspected, so run it
+with sudo to count everybody's; buffers a kernel driver keeps for itself (camera, codecs) are
+never seen. Either way "free" is an upper bound.
 
-The free memory is measured by allocating it, so the probe briefly takes up to all of it: a
-model that another process loads at that moment can fail to allocate. It takes 0.3 s with
-7 GiB of ION (S600) to 3 s with 15 GiB (S100P). `--quick` skips the totals.
+The .hbm sizes are only part of what a model takes. A graph also takes intermediate and
+temporary memory when it first runs, and BLLM its caches: the S600 Qwen3.5-4B package is
+8.4 GiB of graphs and 16 GiB running. So without --load "fits" means the graphs fit, which is
+necessary, not sufficient; --load (tens of seconds for a large model) answers the question
+itself, and measures exactly what this process took.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ import argparse
 import contextlib
 import json
 import os
-import struct
 import sys
 from pathlib import Path
 
@@ -40,41 +39,6 @@ MiB = 1 << 20
 # The graphs share the free memory with what the runtime allocates for them (KV cache,
 # recurrent state, inputs and outputs). Less spare than this and the model is called tight.
 SPARE = 512 * MiB
-
-_RESERVED = Path("/proc/device-tree/reserved-memory")
-
-
-def ion_regions(root: Path = _RESERVED) -> "dict[str, int]":
-    """The ION regions the device tree reserves, in bytes, keyed by node name without the
-    address (`ion_reserved`, `ion_carveout`, `ion_cma`, ...). Empty off the board."""
-    root = Path(root)
-    out: dict[str, int] = {}
-    if not root.is_dir():
-        return out
-
-    def cells(name: str, default: int) -> int:
-        try:
-            return struct.unpack(">I", (root / name).read_bytes()[:4])[0]
-        except (OSError, struct.error):
-            return default
-
-    ac, sc = cells("#address-cells", 2), cells("#size-cells", 2)
-    for node in sorted(root.iterdir()):
-        name = node.name.split("@")[0]
-        if not name.startswith("ion"):
-            continue
-        try:
-            raw = (node / "reg").read_bytes()
-        except OSError:
-            continue
-        if len(raw) < 4 * (ac + sc):
-            continue
-        words = struct.unpack(f">{ac + sc}I", raw[:4 * (ac + sc)])
-        size = 0
-        for w in words[ac:]:
-            size = (size << 32) | w
-        out[name] = size
-    return out
 
 
 def model_graphs(path: "str | os.PathLike[str]") -> "list[tuple[str, int]]":
@@ -124,42 +88,46 @@ def model_graphs(path: "str | os.PathLike[str]") -> "list[tuple[str, int]]":
     return out
 
 
-def assess(graphs: "list[tuple[str, int]]", mem: "dict[str, int]") -> dict:
-    """Whether `graphs` fit in the free memory `mem` (from `bllm.bpu_memory()`).
+def assess(graphs: "list[tuple[str, int]]", mem: dict) -> dict:
+    """Whether `graphs` fit in the memory `mem` describes (from `bllm.bpu_memory()`).
 
     Returns {"verdict": "fits" | "tight" | "no", "too_big": [names], "need": bytes,
-    "reasons": [str]}. The graphs and BLLM's buffers are cached allocations, so the cached
-    numbers decide. Without totals (a quick probe) only the largest block is checked.
+    "reasons": [str]}.
     """
-    largest, total = mem["largest_cached"], mem["total_cached"]
+    free = mem["free"]
     need = sum(s for _, s in graphs)
-    too_big = [n for n, s in graphs if s > largest]
+    too_big: list[str] = []
     reasons: list[str] = []
-    for n, s in graphs:
-        if s > largest:
-            reasons.append(f"{n} ({_gib(s)}) is larger than the largest free block "
-                           f"({_gib(largest)}), so it cannot load at all")
-    if total and need > total:
-        reasons.append(f"its graphs need {_gib(need)}, more than the {_gib(total)} free in total")
+    if not mem["spans_regions"]:
+        for n, s in graphs:
+            if s > mem["largest_region"]:
+                too_big.append(n)
+                reasons.append(f"{n} ({_gib(s)}) is larger than the largest ION region "
+                               f"({_gib(mem['largest_region'])}); one allocation cannot span "
+                               "regions on this board, so it cannot load at all")
+    if need > free:
+        reasons.append(f"its graphs need {_gib(need)}, more than the {_gib(free)} free")
     if reasons:
         verdict = "no"
-        # The device tree says how big the regions are, not how they split into blocks or
-        # what other processes hold, so it cannot tell which of the two is in the way.
-        reasons.append("free memory is what other processes leave: stop those using the BPU "
-                       "(a running bllm-serve, another model) and measure again")
+        if need > free:
+            reasons.append("free memory is what other processes leave: stop those holding "
+                           "BPU memory (listed above) and check again")
         reasons.append("if it still does not fit, enlarge the ION regions: `sudo "
                        "hb_switch_ion.sh balanced` (or `bpu_first`, the most BPU memory) "
                        "and reboot")
-    elif total and total - need < SPARE:
+    elif free - need < SPARE:
         verdict = "tight"
-        reasons.append(f"only {_gib(total - need)} would be left for the runtime's buffers "
+        reasons.append(f"only {_gib(free - need)} would be left for the runtime's buffers "
                        "(KV cache, recurrent state)")
     else:
         verdict = "fits"
-        if not total:
-            reasons.append("each graph fits a free block; the total was not measured, run "
-                           "without --quick to check that they fit together")
     if verdict != "no":
+        if not mem["spans_regions"]:
+            reasons.append("each graph must fit inside one ION region, and which region the "
+                           "memory in use sits in is not known: `--load` settles it")
+        if not mem["complete"]:
+            reasons.append("only your own processes were inspected, so others may hold more: "
+                           "run with sudo to count every process")
         reasons.append("only the .hbm sizes are counted: running also takes each graph's "
                        "intermediate memory and BLLM's caches, several GiB for a large model "
                        "— `--load` measures it")
@@ -169,19 +137,20 @@ def assess(graphs: "list[tuple[str, int]]", mem: "dict[str, int]") -> dict:
 def measure_load(path: str) -> dict:
     """Load the model at `path`, run each of its graphs once, and say what that took.
 
-    Free BPU memory is measured before and after feeding a prompt longer than one prefill
-    chunk (with a picture when the model has a vision tower) and decoding a token, so the
-    graphs' intermediate memory, allocated on their first run, is counted. A model that
+    What this process holds is measured before and after feeding a prompt longer than one
+    prefill chunk (with a picture when the model has a vision tower) and decoding a token, so
+    the graphs' intermediate memory, allocated on their first run, is counted. A model that
     does not fit fails right here, which answers the question too. Returns {"ok": True,
-    "taken": bytes, "free_after": bytes, "largest_after": bytes} or {"ok": False,
-    "error": str}.
+    "taken": bytes, "free_after": bytes} or {"ok": False, "error": str}.
     """
     import gc
 
     import bllm
     import numpy as np
+    from bllm._bllm_native import bpu_memory_of
 
-    before = bllm.bpu_memory()
+    pid = os.getpid()
+    before = bpu_memory_of(pid)
     session = None
     try:
         session = bllm.load(path)
@@ -193,16 +162,21 @@ def measure_load(path: str) -> dict:
             session.chat(prompt, images=[np.ascontiguousarray(img)], max_new=2)
         else:
             session.chat(prompt, max_new=2)
-        after = bllm.bpu_memory()
+        taken = bpu_memory_of(pid) - before
+        free_after = bllm.bpu_memory()["free"]
     except RuntimeError as e:
         return {"ok": False, "error": str(e)}
     finally:
         del session
         gc.collect()
-    taken = (before["total_cached"] - after["total_cached"]
-             + before["total_uncached"] - after["total_uncached"])
-    return {"ok": True, "taken": taken, "free_after": after["total_cached"],
-            "largest_after": after["largest_cached"]}
+    return {"ok": True, "taken": taken, "free_after": free_after}
+
+
+def board_name(device_tree: str = "/proc/device-tree") -> str:
+    try:
+        return Path(device_tree, "model").read_bytes().split(b"\0")[0].decode().strip()
+    except OSError:
+        return ""
 
 
 def _gib(n: int) -> str:
@@ -221,8 +195,7 @@ def _flush_c_stdio() -> None:
 
 @contextlib.contextmanager
 def _silenced():
-    """Send fds 1 and 2 to /dev/null: the runtime prints a log line on loading and an error
-    for every allocation that fails, which is how the probe finds the limit."""
+    """Send fds 1 and 2 to /dev/null: the runtime prints a log line on loading a model."""
     sys.stdout.flush()
     sys.stderr.flush()
     _flush_c_stdio()
@@ -246,14 +219,14 @@ def main(argv: "list[str] | None" = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model", nargs="?",
                     help="model directory (model.json or an official release) or a .hbm")
-    ap.add_argument("--quick", action="store_true",
-                    help="measure only the largest blocks, not the totals")
     ap.add_argument("--json", action="store_true", help="print JSON")
     ap.add_argument("--load", action="store_true",
                     help="load the model and run every graph once, to measure what it "
                          "really takes (tens of seconds for a large model)")
     ap.add_argument("--verbose", action="store_true",
-                    help="keep the runtime's own log lines (one error per failed allocation)")
+                    help="keep the runtime's own log lines")
+    # Older releases measured by allocating, and --quick skipped the slow totals.
+    ap.add_argument("--quick", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
     graphs = None
@@ -263,13 +236,15 @@ def main(argv: "list[str] | None" = None) -> int:
         except (OSError, ValueError) as e:
             print(f"bllm-bpu-mem: {e}", file=sys.stderr)
             return 2
+    if args.load and not graphs:
+        print("bllm-bpu-mem: --load needs a model directory", file=sys.stderr)
+        return 2
 
     quiet = contextlib.nullcontext() if args.verbose else _silenced()
     with quiet:
         try:
             import bllm
-            info = bllm.runtime_info()
-            mem = bllm.bpu_memory(total=not args.quick)
+            mem = bllm.bpu_memory()
             err = None
         except (ImportError, RuntimeError) as e:
             err = e
@@ -277,63 +252,72 @@ def main(argv: "list[str] | None" = None) -> int:
         print(f"bllm-bpu-mem: {err}", file=sys.stderr)
         return 2
 
-    if args.load and not graphs:
-        print("bllm-bpu-mem: --load needs a model directory", file=sys.stderr)
-        return 2
-    regions = ion_regions()
     result = assess(graphs, mem) if graphs else None
     load = None
     if args.load and result["verdict"] != "no":
-        with quiet if args.verbose else _silenced():
+        with contextlib.nullcontext() if args.verbose else _silenced():
             load = measure_load(args.model)
         result["load"] = load
         result["verdict"] = "fits" if load["ok"] else "no"
 
+    board = board_name()
     if args.json:
-        out = {"soc": info.get("soc_name", ""), "ucp_version": info.get("ucp_version", ""),
-               "ion_regions": regions, "free": mem}
+        out = {"board": board, "memory": mem}
         if graphs:
             out["model"] = {"path": args.model, "graphs": dict(graphs), **result}
         print(json.dumps(out, indent=2))
     else:
-        print(f"BPU memory on {info.get('soc_name') or 'this board'} "
-              f"(UCP {info.get('ucp_version', '?')})")
-        if regions:
-            print("  ION regions    " + "   ".join(f"{k} {_gib(v)}" for k, v in regions.items())
-                  + f"   (sum {_gib(sum(regions.values()))})")
-        print(f"  largest block  cached {_gib(mem['largest_cached'])}   "
-              f"uncached {_gib(mem['largest_uncached'])}")
-        if args.quick:
-            print("  total          not measured (--quick)")
-        else:
-            print(f"  total free     cached {_gib(mem['total_cached'])}   "
-                  f"uncached {_gib(mem['total_uncached'])}")
+        _print_memory(board, mem)
         if graphs:
-            print(f"\nModel {args.model}")
-            w = max(len(n) for n, _ in graphs)
-            for n, s in graphs:
-                flag = "   too big for the largest block" if n in result["too_big"] else ""
-                print(f"  {n:<{w}}  {_gib(s):>10}{flag}")
-            print(f"  {'all graphs':<{w}}  {_gib(result['need']):>10}")
-            if load is None:
-                verdict = {"fits": "the graphs fit", "tight": "the graphs fit, but tight",
-                           "no": "does not fit"}[result["verdict"]]
-                print(f"  -> {verdict}")
-                for r in result["reasons"]:
-                    print(f"     {r}")
-            elif load["ok"]:
-                print(f"  -> fits: loaded and ran, it took {_gib(load['taken'])}; "
-                      f"{_gib(load['free_after'])} left free "
-                      f"(largest block {_gib(load['largest_after'])})")
-            else:
-                print(f"  -> does not fit: loading and running it failed")
-                print(f"     {load['error']}")
-                print("     free memory is what other processes leave: stop those using "
-                      "the BPU and try again, or enlarge the ION regions (`sudo "
-                      "hb_switch_ion.sh bpu_first` and reboot)")
+            _print_model(args.model, graphs, result, load)
     if result and result["verdict"] == "no":
         return 1
     return 0
+
+
+def _print_memory(board: str, mem: dict) -> None:
+    print(f"BPU memory on {board or 'this board'}")
+    regions = mem["regions"]
+    if regions:
+        print("  ION regions  " + "   ".join(f"{k} {_gib(v)}" for k, v in regions.items()))
+    else:
+        print("  ION regions  none found in the device tree")
+    print(f"  capacity     {_gib(mem['capacity'])}"
+          + ("" if mem["spans_regions"] else
+             f"   (one allocation stays inside one region: at most {_gib(mem['largest_region'])})"))
+    print(f"  in use       {_gib(mem['used'])}")
+    for u in mem["users"]:
+        tag = "" if u["uses_bpu"] else "   (memory only)"
+        print(f"    {u['pid']:>7}  {u['user']:<10} {u['name']:<16} {_gib(u['bytes']):>10}"
+              f"  {u['buffers']:>4} buffers{tag}")
+    print(f"  free         {_gib(mem['free'])}")
+    if not mem["complete"]:
+        print("  (only your own processes were inspected: run with sudo to count every "
+              "process's memory)")
+
+
+def _print_model(path: str, graphs, result: dict, load) -> None:
+    print(f"\nModel {path}")
+    w = max(len(n) for n, _ in graphs)
+    for n, s in graphs:
+        flag = "   larger than any ION region" if n in result["too_big"] else ""
+        print(f"  {n:<{w}}  {_gib(s):>10}{flag}")
+    print(f"  {'all graphs':<{w}}  {_gib(result['need']):>10}")
+    if load is None:
+        verdict = {"fits": "the graphs fit", "tight": "the graphs fit, but tight",
+                   "no": "does not fit"}[result["verdict"]]
+        print(f"  -> {verdict}")
+        for r in result["reasons"]:
+            print(f"     {r}")
+    elif load["ok"]:
+        print(f"  -> fits: loaded and ran, it took {_gib(load['taken'])}; "
+              f"{_gib(load['free_after'])} left free")
+    else:
+        print("  -> does not fit: loading and running it failed")
+        print(f"     {load['error']}")
+        print("     free memory is what other processes leave: stop those holding BPU "
+              "memory and try again, or enlarge the ION regions (`sudo hb_switch_ion.sh "
+              "bpu_first` and reboot)")
 
 
 if __name__ == "__main__":

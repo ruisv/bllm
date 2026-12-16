@@ -12,6 +12,7 @@
 
 #include <deque>
 
+#include "bllm/bpu_status.h"
 #include "bllm/native_engine.h"
 #include "bllm/runtime.h"
 #ifdef BLLM_HAVE_TOKENIZERS
@@ -54,23 +55,45 @@ NB_MODULE(_bllm_native, m) {
 
   m.def(
       "bpu_memory",
-      [](bool total) {
+      [](const std::string& proc, const std::string& device_tree) {
         bllm::BpuMemory r;
         {
           nb::gil_scoped_release release;
-          r = bllm::probeBpuMemory(total);
+          r = bllm::bpuMemory(proc, device_tree);
+        }
+        nb::dict regions;
+        for (const auto& g : r.regions) regions[g.name.c_str()] = g.size;
+        nb::list users;
+        for (const auto& u : r.users) {
+          nb::dict d;
+          d["pid"] = u.pid;
+          d["name"] = u.name;
+          d["user"] = u.user;
+          d["bytes"] = u.bytes;
+          d["buffers"] = u.buffers;
+          d["uses_bpu"] = u.uses_bpu;
+          users.append(d);
         }
         nb::dict d;
-        d["largest_cached"] = r.largest_cached;
-        d["largest_uncached"] = r.largest_uncached;
-        d["total_cached"] = r.total_cached;
-        d["total_uncached"] = r.total_uncached;
-        d["granularity"] = r.granularity;
+        d["regions"] = regions;
+        d["capacity"] = r.capacity;
+        d["largest_region"] = r.largest_region;
+        d["spans_regions"] = r.spans_regions;
+        d["used"] = r.used;
+        d["free"] = r.free;
+        d["users"] = users;
+        d["complete"] = r.complete;
         return d;
       },
-      nb::arg("total") = true,
-      "Free BPU memory right now, in bytes, found by allocating it: the largest single "
-      "cached/uncached block and (with total=True) the totals. See bllm::probeBpuMemory.");
+      nb::arg("proc") = "/proc", nb::arg("device_tree") = "/proc/device-tree",
+      "BPU memory, read rather than allocated: the ION regions, what processes hold of them "
+      "and the rest. See bllm::bpuMemory. The paths are for tests.");
+
+  m.def(
+      "bpu_memory_of",
+      [](int pid, const std::string& proc) { return bllm::bpuMemoryOf(pid, proc); },
+      nb::arg("pid"), nb::arg("proc") = "/proc",
+      "The ION buffers process `pid` holds, in bytes. See bllm::bpuMemoryOf.");
 
   m.def("read_hbm_desc", &bllm::readHbmDesc, "path"_a, "index"_a = 0,
         "The description JSON embedded in an .hbm (\"\" if it has none). Official LLM 2.0 "

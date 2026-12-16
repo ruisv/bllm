@@ -230,8 +230,9 @@ carveout 不够时运行时会在 alloc 处直接**段错误**：
 sudo /usr/hobot/bin/hb_switch_ion.sh balanced && sudo reboot   # S100P 上到 4B 都够（Qwen3.5-4B 要 2026-12 起的包）；S600 的 4B 和 7B 用 bpu_first
 ```
 
-拿不准放不放得下，就运行 `bllm-bpu-mem <模型目录>`：它实测现在空闲的 BPU 内存，再拿模型的每张图
-去比；加 `--load` 会真的加载模型跑一遍，量出包括中间内存在内的实际占用（见
+拿不准放不放得下，就运行 `bllm-bpu-mem <模型目录>`：它读出现在空闲的 BPU 内存（不做分配，用 sudo
+才能数到所有进程），再拿模型的每张图去比；加 `--load` 会真的加载模型跑一遍，量出包括中间内存在内的
+实际占用。`bputop` 像 `top` 一样实时显示 BPU 负载、内存和在用它的进程（见
 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。
 
 性能模式按板子设：S100P 写两个寄存器、每次开机一遍，S600 确认 BPU 调频策略是 `performance`（见 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)）。

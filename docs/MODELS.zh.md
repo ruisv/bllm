@@ -26,29 +26,41 @@ Qwen3.5-4B 的 S100P 包从 2026-12 起把 decode 图和 prefill 图合成了一
 那种情况用 `bpu_first`。之前的两文件版在 `balanced` 下加载不了。
 把 carveout 切回去再重启即可回收。
 
-**放不放得下，用 `bllm-bpu-mem` 量。** BPU 只能用这几块 ION 区域，系统内存剩得再多也用不上；
-而一张图的权重是一次性整块分配的，所以要看两个数：最大的空闲块（任何一个 `.hbm` 都不能比它大）
-和空闲总量（所有图加起来不能比它多）。这两个数取决于 ION 怎么切块、别的进程占着多少，所以工具
-靠实际分配去测，不看设备树：
+**放不放得下，用 `bllm-bpu-mem` 看。** BPU 只能用这几块 ION 区域，系统内存剩得再多也用不上。
+工具从设备树读出这几块区域，再从内核读出每个进程占了多少（每块 BPU 缓冲都是一块 ION 缓冲，
+内核按进程列着）；不做任何分配，所以瞬间完成，也不会妨碍别的进程。用 sudo 运行才能数到所有
+进程，普通用户只看得到自己的：
 
 ```text
-$ bllm-bpu-mem
-BPU memory on D-Robotics RDK S600 MCB V0p2 (UCP 3.13.6)
-  ION regions    ion_carveout 2.00 GiB   ion_cma 1.00 GiB   ion_reserved 2.00 GiB   ion_sram 0.02 GiB   ion_uncache 2.00 GiB   (sum 7.02 GiB)
-  largest block  cached 1.98 GiB   uncached 1.83 GiB
-  total free     cached 4.95 GiB   uncached 1.83 GiB
+$ sudo bllm-bpu-mem bllm-qwen3.5-2b/s100p/ctx4k
+BPU memory on D-Robotics RDK S100P V1P0
+  ION regions  ion_carveout 5.00 GiB   ion_cma 5.00 GiB   ion_reserved 5.00 GiB
+  capacity     15.00 GiB
+  in use       2.39 GiB
+      26634  user       python             2.39 GiB   114 buffers
+  free         12.61 GiB
+
+Model bllm-qwen3.5-2b/s100p/ctx4k
+  model.hbm            1.79 GiB
+  model_prefill.hbm    1.93 GiB
+  visual.hbm           1.20 GiB
+  all graphs           4.92 GiB
+  -> the graphs fit
+     only the .hbm sizes are counted: running also takes each graph's intermediate memory and BLLM's caches, several GiB for a large model — `--load` measures it
 ```
 
-这块 S600 的 ION 是 `cpu_first` 的大小，而 S600 上一块不能跨两块区域：没有一块到 2 GiB，
-所以 Qwen3.5-4B（decoder 约 4 GiB）文本、图文都加载不了。S100P 上一块可以跨区域 ——
-`bpu_first`（3 × 5 GiB）下最大块就是空闲的全部 14.5 GiB。加上模型目录 `bllm-bpu-mem <模型目录>`，
-会逐张列出图的大小，给出结论（放得下 / 偏紧 / 放不下，最后一种退出码为 1）和原因。不过
-这只比较了 `.hbm` 的大小，是必要条件、不是充分条件：图第一次运行时还要分配中间内存，BLLM
-还有自己的缓存，大模型会多出好几 GiB（S600 的 Qwen3.5-4B 包各图共 8.4 GiB，跑起来占 18 GiB），
-所以这时它只说"图放得下"。加 `--load` 会真的加载模型、把每张图跑一遍，报告实际占用和剩余；
-放不下就会在这一步失败（退出码 1）。大模型要几十秒。探针会短暂
-占用最多全部的空闲 BPU 内存，别的进程恰好在那一刻加载模型可能失败；耗时从 0.3 秒（上面这块
-S600）到 3 秒（15 GiB 的 S100P）。`--quick` 不测总量，`--json` 输出 JSON。
+一张图的权重是一次性整块分配的。S100 / S100P 上一次分配可以由几块区域拼成，所以一张图只受
+空闲总量限制；S600 上不行，大于最大那块区域的图根本加载不了 —— ION 为 `cpu_first` 大小（每块
+2 GiB）时，Qwen3.5-4B 约 4 GiB 的 decoder 文本、图文都加载不了，工具会直接这样告诉你。结论
+（放得下 / 偏紧 / 放不下，最后一种退出码为 1）只比较了 `.hbm` 的大小，是必要条件、不是充分条件：
+图第一次运行时还要分配中间内存，BLLM 还有自己的缓存，大模型会多出好几 GiB（S600 的 Qwen3.5-4B
+包各图共 8.4 GiB，跑起来占 18 GiB）。加 `--load` 会真的加载模型、把每张图跑一遍，报告这个进程
+实际占了多少、还剩多少；放不下就会在这一步失败（退出码 1）。大模型要几十秒。`--json` 输出 JSON。
+
+**实时看：`bputop`。** BPU 版的 `top`：每个核的负载和历史曲线、频率与调频策略、温度、BPU 内存，
+以及占着它的进程（BPU 内存、CPU、主机内存、是否打开了 BPU）。只读 /proc 和 sysfs —— 不依赖
+hobot 库，也不提交任何任务 —— 随包安装。`bputop --once` 打印一次快照，`--json` 输出 JSON；
+实时界面里 `s` 切换排序，`+` / `-` 调刷新间隔，`q` 退出。负载是驱动自己统计的，约为最近一秒的平均。
 
 性能模式按板子设，三块板做法不同：
 

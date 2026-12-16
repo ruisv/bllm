@@ -8,6 +8,29 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **`bllm-bpu-mem` and `bllm.bpu_memory()` no longer allocate to measure.** They found the free
+  BPU memory by allocating every free block, which made any other process's allocation fail
+  meanwhile, and ION's error path for a failed allocation that spans regions can crash the
+  kernel (it did on an S100P). Now the ION regions come from the device tree and what each
+  process holds from the kernel's per-process list of its buffers: nothing is allocated, it takes
+  milliseconds, and it also says who holds the memory. As a regular user only your own processes
+  are seen; with sudo, every process. `--load` measures exactly what the loading process took.
+
+### Added
+- **`bputop`**: like `top` for the BPU. Load per core with a history chart, clock and governor,
+  temperature, BPU memory, and the processes holding it. Reads /proc and sysfs only, needs no
+  hobot library, installed with the package; `--once` / `--json` for one snapshot.
+- C++ `bllm/bpu_status.h`: `bpuMemory()`, `bpuMemoryOf(pid)` and `bpuStatus()`, the same
+  numbers, with no hobot dependency.
+
+### Changed
+- **`bllm.bpu_memory()` returns a different dict**: `regions`, `capacity`, `used`, `free`,
+  `users` (who holds how much), `largest_region`, `spans_regions` and `complete`, instead of
+  the largest and total allocatable blocks. Its `total` argument is ignored with a warning;
+  `bllm-bpu-mem --quick` is accepted and does nothing.
+- C++ `probeBpuMemory()` is removed; use `bpuMemory()`.
+
 ## [0.11.1] — 2026-12-15
 
 Fixes for 0.11.0's CPU kernels in two uncommon cases; the Qwen3.5 packages on Hugging Face are

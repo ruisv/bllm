@@ -67,19 +67,23 @@ bllm::enableCpuOps();
 `BLLM_CPU_OPS=0` in the environment keeps the runtime's own kernels, `BLLM_CPU_OPS_THREADS=n`
 sets the CPU cores used. On a hobot runtime it was not tested with, it stays off.
 
-And how much BPU memory is free right now. A graph's weights load as one allocation, so the
-largest free block caps any one `.hbm`, and the total caps all of a model's graphs together:
+And BPU memory and load, read from /proc and sysfs, nothing allocated (`bllm/bpu_status.h`,
+which needs no hobot library):
 
 ```cpp
-const bllm::BpuMemory m = bllm::probeBpuMemory();   // probeBpuMemory(false): largest blocks only
-// bytes: m.largest_cached, m.total_cached (weights and BLLM's buffers are cached allocations),
-// m.largest_uncached, m.total_uncached, m.granularity
+#include "bllm/bpu_status.h"
+
+const bllm::BpuMemory m = bllm::bpuMemory();
+// bytes: m.capacity, m.used, m.free; m.regions (the ION regions), m.users (pid, name, user,
+// bytes, buffers, uses_bpu — largest first); m.spans_regions / m.largest_region (a graph must
+// fit in one region where allocations cannot span them, the RDK S600); m.complete (false
+// without root: only your own processes were inspected)
+const uint64_t mine = bllm::bpuMemoryOf(getpid());   // exact for your own process
+const bllm::BpuStatus s = bllm::bpuStatus();          // s.load, s.cores[i].load / freq / governor, s.temp_c
 ```
 
-The numbers are found by allocating, so the probe briefly takes up to all the free BPU memory
-(on an S100P even the largest block is nearly all of it): a model another process loads at that
-moment can fail to allocate. `false` skips the totals. 0.3 s (S600, 7 GiB of ION) to 3 s
-(S100P, 15 GiB).
+`probeBpuMemory()` is gone: it measured by allocating every free block, which made other
+processes' allocations fail meanwhile and can crash the kernel through ION's error path.
 
 ## Conventions
 

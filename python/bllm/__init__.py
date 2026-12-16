@@ -956,24 +956,34 @@ def runtime_info() -> "dict[str, str]":
     return dict(_runtime_info())
 
 
-def bpu_memory(total: bool = True) -> "dict[str, int]":
-    """BPU memory that is free right now, in bytes, found by allocating it.
+def bpu_memory(total: "bool | None" = None) -> dict:
+    """BPU memory in use and free, in bytes, read from the kernel -- nothing is allocated.
 
-    A graph's weights load as one allocation, so ``largest_cached`` -- the largest single
-    block -- caps the size of any one ``.hbm``, and ``total_cached`` caps all of a model's
-    graphs together (weights and BLLM's buffers are cached allocations). ``largest_uncached``
-    / ``total_uncached`` are the uncached side, which some boards (S600) keep in a separate
-    region the runtime also draws on. ``granularity`` is the resolution.
+    Every BPU buffer is an ION buffer, and the kernel lists the ones each process holds
+    (``/proc/<pid>/fdinfo``). Keys:
 
-    The probe briefly takes up to all the free BPU memory (on an S100P one block can span the
-    ION regions, so even the largest block is nearly all of it), so a model another process
-    loads at that moment can fail to allocate. ``total=False`` skips the totals (they read 0).
-    0.3 s with 7 GiB of ION (S600) to 3 s with 15 GiB (S100P). The runtime logs each failed
-    allocation.
-    ``bllm-bpu-mem`` wraps this and checks a model directory against it.
+    - ``regions``: the ION regions the device tree reserves, ``{name: bytes}``;
+      ``capacity``: the ones BPU memory comes from (on-chip SRAM left out).
+    - ``used``: what the processes in ``users`` hold, each buffer once; ``free``:
+      ``capacity - used``.
+    - ``users``: ``[{pid, name, user, bytes, buffers, uses_bpu}]``, largest first.
+      ``uses_bpu`` means the process has the BPU open, not just memory.
+    - ``spans_regions``: one allocation may be pieced together from several regions (RDK S100 /
+      S100P), so a graph is limited by ``free``; where it cannot (RDK S600), no graph larger
+      than ``largest_region`` loads at all.
+    - ``complete``: every process was inspected. Without root only the caller's user's
+      processes are, so ``free`` can be too high; buffers a kernel driver keeps for itself
+      (camera, codecs) are never seen.
+
+    ``bllm-bpu-mem`` wraps this and checks a model directory against it. (``total`` is
+    accepted for older callers and ignored.)
     """
+    if total is not None:
+        import warnings
+        warnings.warn("bllm.bpu_memory(total=...) is ignored: the memory is read now, not "
+                      "allocated, so there is no slower total to skip", DeprecationWarning,
+                      stacklevel=2)
     if not _HAVE_NATIVE:
-        raise RuntimeError("bllm: the native extension is not built here, so the BPU "
-                           "cannot be reached (build on the board)")
+        raise RuntimeError("bllm: the native extension is not built here (build on the board)")
     from ._bllm_native import bpu_memory as _bpu_memory
-    return dict(_bpu_memory(total))
+    return dict(_bpu_memory())

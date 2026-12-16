@@ -67,25 +67,35 @@ also loads vision models, `import bllm` before loading any of them.
 'on'
 ```
 
-### `bllm.bpu_memory(total=True) -> dict[str, int]`
+### `bllm.bpu_memory() -> dict`
 
-BPU memory that is free right now, in bytes, found by allocating it. A graph's weights load as
-one allocation, so `largest_cached` — the largest single block — caps any one `.hbm`, however
-much is free in total; `total_cached` caps all of a model's graphs together. Weights and
-BLLM's buffers are cached allocations; `largest_uncached` / `total_uncached` are the uncached
-side, which the S600 keeps in a separate region. `granularity` is the resolution (16 MiB).
+BPU memory in use and free, in bytes, read from the kernel; nothing is allocated. Every BPU
+buffer is an ION buffer, and the kernel lists the ones each process holds
+(`/proc/<pid>/fdinfo`), so summing them, each buffer once, gives what is in use:
 
-The probe briefly takes up to all the free BPU memory — on an S100P one block can span the ION
-regions, so even the largest block is nearly all of it — so a model another process loads at
-that moment can fail to allocate. `total=False` skips the totals (they read `0`). It takes
-0.3 s with 7 GiB of ION (S600) to 3 s with 15 GiB (S100P). The command-line
-`bllm-bpu-mem [model dir]` wraps it and says whether a model fits (see
-[`MODELS.en.md`](MODELS.en.md)).
+- `regions`: the ION regions the device tree reserves, `{name: bytes}`; `capacity`: the ones
+  BPU memory comes from (on-chip SRAM left out).
+- `used`: what the processes in `users` hold; `free`: `capacity - used`.
+- `users`: `[{pid, name, user, bytes, buffers, uses_bpu}]`, largest first; `uses_bpu` means the
+  process has the BPU open, not just memory.
+- `spans_regions`: one allocation may be pieced together from several regions (RDK S100 /
+  S100P), so a graph is limited by `free`. Where it cannot (RDK S600), no graph larger than
+  `largest_region` loads at all.
+- `complete`: every process was inspected. Without root only your own processes are, so `free`
+  can be too high; buffers a kernel driver keeps for itself (camera, codecs) are never seen.
+
+A few milliseconds; safe to call any time, from any process. `bllm-bpu-mem [model dir]` wraps
+it and says whether a model fits (see [`MODELS.en.md`](MODELS.en.md)); `bputop` shows it live.
+Releases before 0.12 measured by allocating every free block, which made other processes'
+allocations fail meanwhile and can crash the kernel through ION's error path; the `total`
+argument they took is ignored now.
 
 ```python
->>> bllm.bpu_memory()      # an S600 with the ION regions in their cpu_first sizes
-{'largest_cached': 2130706432, 'largest_uncached': 1962934272,
- 'total_cached': 5318377472, 'total_uncached': 1962934272, 'granularity': 16777216}
+>>> m = bllm.bpu_memory()      # an S100P in bpu_first, a 0.8B model loaded in another process
+>>> m["regions"], m["used"], m["free"]
+({'ion_carveout': 5368709120, 'ion_cma': 5368709120, 'ion_reserved': 5368709120}, 2565406720, 13540720640)
+>>> m["users"]
+[{'pid': 26726, 'name': 'python', 'user': 'user', 'bytes': 2565406720, 'buffers': 114, 'uses_bpu': True}]
 ```
 
 ### `bllm.load_video(path, fps=2.0, size=448, max_frames=10, with_audio=True, ffmpeg="ffmpeg") -> dict`

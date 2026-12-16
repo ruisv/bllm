@@ -45,7 +45,7 @@ if(Hobot_FOUND)
     message(STATUS "BLLM: nlohmann/json.hpp not found — native backend skipped")
   else()
     add_library(bllm_native src/model_config.cc src/native_graph.cc src/runtime.cc
-                            src/cpu_ops_loader.cc)
+                            src/cpu_ops_loader.cc src/bpu_status.cc)
     target_include_directories(bllm_native PUBLIC
       $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -119,6 +119,17 @@ endif()
 if(NOT BLLM_HAVE_NATIVE)
   message(WARNING "BLLM: the native backend isn't buildable here — headers only. "
                   "This is expected on a dev host; build on the board.")
+endif()
+
+# ── bputop ───────────────────────────────────────────────────────────────────
+# Watches the BPU (load, clocks, memory, the processes holding it) from /proc and sysfs alone:
+# no hobot library, so it builds and runs anywhere on the board, conda or not.
+option(BLLM_BUILD_BPUTOP "Build bputop, the BPU monitor" ON)
+if(BLLM_BUILD_BPUTOP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(bputop tools/bputop.cc src/bpu_status.cc)
+  target_include_directories(bputop PRIVATE include)
+  target_compile_definitions(bputop PRIVATE BPUTOP_VERSION="${PROJECT_VERSION}")
+  install(TARGETS bputop RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 # ── examples / python ────────────────────────────────────────────────────────

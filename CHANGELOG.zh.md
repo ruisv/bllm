@@ -7,6 +7,24 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+### 修复
+- **`bllm-bpu-mem` 和 `bllm.bpu_memory()` 不再靠分配来测。** 以前把空闲 BPU 内存全部分配一遍来测，
+  期间别的进程的分配都会失败；而跨区域的大块分配失败时，ION 的错误处理路径可能让内核崩溃（在一块
+  S100P 上发生过）。现在 ION 区域从设备树读，每个进程占了多少从内核按进程列出的缓冲读：不做任何
+  分配，几毫秒完成，还能说出是谁占着。普通用户只看得到自己的进程，sudo 才看得到全部。`--load`
+  精确量出加载它的进程占了多少。
+
+### 新增
+- **`bputop`**：BPU 版的 `top`。每个核的负载和历史曲线、频率与调频策略、温度、BPU 内存，以及占着它的
+  进程。只读 /proc 和 sysfs，不依赖 hobot 库，随包安装；`--once` / `--json` 输出一次快照。
+- C++ 的 `bllm/bpu_status.h`：`bpuMemory()`、`bpuMemoryOf(pid)`、`bpuStatus()`，同样的数字，不依赖 hobot。
+
+### 变更
+- **`bllm.bpu_memory()` 返回的字典变了**：`regions`、`capacity`、`used`、`free`、`users`（谁占了多少）、
+  `largest_region`、`spans_regions`、`complete`，不再是最大可分配块和总量。`total` 参数会被忽略并给出
+  警告；`bllm-bpu-mem --quick` 仍可传，不起作用。
+- 删除 C++ 的 `probeBpuMemory()`，改用 `bpuMemory()`。
+
 ## [0.11.1] — 2026-12-15
 
 修复 0.11.0 的 CPU 算子在两种少见情况下的错误；Hugging Face 上的 Qwen3.5 包合成了一个文件，占的 BPU

@@ -29,32 +29,47 @@ that uses BPU memory was running on the same board. Another model on top will no
 Reclaim it by switching the carveout back and rebooting.
 
 **Whether a model fits: `bllm-bpu-mem`.** The BPU can use only these ION regions, however much
-system memory is free, and a graph's weights load as one allocation, so two numbers matter: the
-largest free block (no `.hbm` can be bigger) and the free total (all graphs together cannot be
-more). Both depend on how ION is split into blocks and what other processes hold, so the tool
-measures them by allocating rather than reading the device tree:
+system memory is free. The tool reads the regions from the device tree and what each process
+holds of them from the kernel (every BPU buffer is an ION buffer, listed per process); nothing is
+allocated, so it is instant and never gets in another process's way. Run it with sudo to count
+every process; as a regular user only your own are seen:
 
 ```text
-$ bllm-bpu-mem
-BPU memory on D-Robotics RDK S600 MCB V0p2 (UCP 3.13.6)
-  ION regions    ion_carveout 2.00 GiB   ion_cma 1.00 GiB   ion_reserved 2.00 GiB   ion_sram 0.02 GiB   ion_uncache 2.00 GiB   (sum 7.02 GiB)
-  largest block  cached 1.98 GiB   uncached 1.83 GiB
-  total free     cached 4.95 GiB   uncached 1.83 GiB
+$ sudo bllm-bpu-mem bllm-qwen3.5-2b/s100p/ctx4k
+BPU memory on D-Robotics RDK S100P V1P0
+  ION regions  ion_carveout 5.00 GiB   ion_cma 5.00 GiB   ion_reserved 5.00 GiB
+  capacity     15.00 GiB
+  in use       2.39 GiB
+      26634  user       python             2.39 GiB   114 buffers
+  free         12.61 GiB
+
+Model bllm-qwen3.5-2b/s100p/ctx4k
+  model.hbm            1.79 GiB
+  model_prefill.hbm    1.93 GiB
+  visual.hbm           1.20 GiB
+  all graphs           4.92 GiB
+  -> the graphs fit
+     only the .hbm sizes are counted: running also takes each graph's intermediate memory and BLLM's caches, several GiB for a large model — `--load` measures it
 ```
 
-This S600's ION regions have their `cpu_first` sizes, and on the S600 one block cannot span
-two regions: no block reaches 2 GiB, so Qwen3.5-4B (a ~4 GiB decoder) loads neither as text nor
-as image+text. On an S100P one block can span them — in `bpu_first` (3 × 5 GiB) the largest
-block is the whole 14.5 GiB that is free. Given a model directory, `bllm-bpu-mem <model dir>`
-lists each graph's size and gives a verdict (fits / tight / does not fit, the last with exit
-code 1) and the reasons. That compares only the `.hbm` sizes, which is necessary, not
-sufficient: a graph also takes intermediate memory when it first runs, and BLLM its caches,
-several GiB more for a large model (the S600 Qwen3.5-4B package is 8.4 GiB of graphs and takes
-18 GiB running), so it says only that the graphs fit. `--load` loads the model and runs every
-graph once, and reports what that took and what is left; a model that does not fit fails
-there (exit code 1). It takes tens of seconds for a large model. The probe briefly takes up to all the free BPU memory, so a model
-another process loads at that moment can fail to allocate; it takes 0.3 s (the S600 above) to
-3 s (an S100P with 15 GiB). `--quick` skips the totals; `--json` prints JSON.
+A graph's weights load as one allocation. On an S100 / S100P one allocation can be pieced
+together from several regions, so a graph is limited only by the free total; on an S600 it
+cannot, so no graph larger than the largest region loads at all — with its regions at their
+`cpu_first` sizes (2 GiB each) Qwen3.5-4B's ~4 GiB decoder does not, as text or image+text,
+and the tool says so. The verdict (fits / tight / does not fit, the last with exit code 1)
+compares only the `.hbm` sizes, which is necessary, not sufficient: a graph also takes
+intermediate memory when it first runs, and BLLM its caches, several GiB more for a large model
+(the S600 Qwen3.5-4B package is 8.4 GiB of graphs and takes 18 GiB running). `--load` loads the
+model and runs every graph once, and reports exactly what this process took and what is left; a
+model that does not fit fails there (exit code 1). It takes tens of seconds for a large model.
+`--json` prints JSON.
+
+**Watching it live: `bputop`.** Like `top` for the BPU: load per core with a history chart,
+clock and governor, temperature, BPU memory, and the processes holding it (BPU memory, CPU,
+host memory, whether they have the BPU open). It reads /proc and sysfs only — no hobot library,
+nothing submitted — and is installed with the package. `bputop --once` prints one snapshot,
+`--json` one as JSON; in the live view `s` changes the sort, `+` / `-` the interval, `q` quits.
+The load is the driver's own figure, an average over about the last second.
 
 Performance mode is set differently on each of the three boards:
 

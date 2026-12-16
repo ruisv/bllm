@@ -61,18 +61,21 @@ bllm::enableCpuOps();
 环境变量 `BLLM_CPU_OPS=0` 用回运行时自己的算子，`BLLM_CPU_OPS_THREADS=n` 指定用几个 CPU 核。
 在没有测试过的 hobot 运行时上它不会启用。
 
-以及现在还有多少空闲的 BPU 内存。一张图的权重是一次性整块分配的，所以最大空闲块决定了单个
-`.hbm` 最大能多大，总量决定了一个模型的所有图加起来能不能放下：
+以及 BPU 内存和负载，从 /proc 和 sysfs 读，不做分配（`bllm/bpu_status.h`，不依赖 hobot 库）：
 
 ```cpp
-const bllm::BpuMemory m = bllm::probeBpuMemory();   // probeBpuMemory(false)：只测最大块
-// 单位字节：m.largest_cached、m.total_cached（权重和 BLLM 自己的缓冲都是 cached 分配）、
-// m.largest_uncached、m.total_uncached、m.granularity
+#include "bllm/bpu_status.h"
+
+const bllm::BpuMemory m = bllm::bpuMemory();
+// 单位字节：m.capacity、m.used、m.free；m.regions（ION 区域）、m.users（pid、name、user、bytes、
+// buffers、uses_bpu，从大到小）；m.spans_regions / m.largest_region（分配不能跨区的板子即 RDK S600
+// 上，一张图必须放进一块区域）；m.complete（非 root 时为 false：只检查了自己的进程）
+const uint64_t mine = bllm::bpuMemoryOf(getpid());   // 自己进程的数是精确的
+const bllm::BpuStatus s = bllm::bpuStatus();          // s.load、s.cores[i].load / freq / governor、s.temp_c
 ```
 
-这些数字是实际分配出来的，所以探针会短暂占用最多全部的空闲 BPU 内存（S100P 上光是最大块就
-几乎是全部）：别的进程恰好在那一刻加载模型就可能分配失败。传 `false` 不测总量。耗时 0.3 秒
-（S600，7 GiB ION）到 3 秒（S100P，15 GiB）。
+`probeBpuMemory()` 已删除：它把空闲块全部分配一遍来测，期间别的进程会分配失败，还可能经 ION 的
+错误处理路径让内核崩溃。
 
 ## 约定
 

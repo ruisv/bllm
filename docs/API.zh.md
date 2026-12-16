@@ -60,23 +60,31 @@ Qwen3.5 的 prefill 图里有几百个小矩阵乘要在 CPU 上算，hobot 运�
 'on'
 ```
 
-### `bllm.bpu_memory(total=True) -> dict[str, int]`
+### `bllm.bpu_memory() -> dict`
 
-现在空闲的 BPU 内存，单位字节，靠实际分配测出来。一张图的权重是一次性整块分配的，所以
-`largest_cached`（最大的单块）决定了单个 `.hbm` 最大能多大，总量再多也没用；`total_cached`
-决定了一个模型的所有图加起来能不能放下。权重和 BLLM 自己的缓冲都是 cached 分配；
-`largest_uncached` / `total_uncached` 是 uncached 那边，S600 把它放在单独的一块区域里。
-`granularity` 是精度（16 MiB）。
+BPU 内存用了多少、还剩多少，单位字节，从内核读出来，不做任何分配。每块 BPU 缓冲都是一块 ION
+缓冲，内核会列出每个进程持有的那些（`/proc/<pid>/fdinfo`），每块只算一次加起来就是在用的量：
 
-探针会短暂占用最多全部的空闲 BPU 内存（S100P 上一块就能跨越几块 ION 区域，所以光是最大块就
-几乎是全部），别的进程恰好在那一刻加载模型就可能分配失败。`total=False` 不测总量（总量为 `0`）。
-耗时从 0.3 秒（7 GiB ION 的 S600）到 3 秒（15 GiB 的 S100P）。命令行工具
-`bllm-bpu-mem [模型目录]` 包装了它，并直接告诉你模型放不放得下（见 [`MODELS.zh.md`](MODELS.zh.md)）。
+- `regions`：设备树预留的 ION 区域，`{名字: 字节}`；`capacity`：其中 BPU 内存来自的那些（不含片上 SRAM）。
+- `used`：`users` 里的进程持有的总量；`free`：`capacity - used`。
+- `users`：`[{pid, name, user, bytes, buffers, uses_bpu}]`，按占用从大到小；`uses_bpu` 表示这个进程
+  打开了 BPU 设备（在提交任务），而不只是占着内存。
+- `spans_regions`：一次分配能否由几块区域拼成（RDK S100 / S100P 可以），能的话一张图只受 `free`
+  限制；不能的板子（RDK S600）上，大于 `largest_region` 的图根本加载不了。
+- `complete`：是否检查到了每个进程。非 root 只能看到自己的进程，`free` 可能偏大；内核驱动自己
+  留用的缓冲（摄像头、编解码）任何时候都看不到。
+
+几毫秒，任何时候、任何进程里调用都安全。命令行 `bllm-bpu-mem [模型目录]` 包装了它，并直接告诉你
+模型放不放得下（见 [`MODELS.zh.md`](MODELS.zh.md)）；`bputop` 实时显示。0.12 之前的版本靠把空闲块
+全部分配一遍来测，期间别的进程会分配失败，还可能经 ION 的错误处理路径让内核崩溃；它们接受的
+`total` 参数现在被忽略。
 
 ```python
->>> bllm.bpu_memory()      # 一块 ION 区域为 cpu_first 大小的 S600
-{'largest_cached': 2130706432, 'largest_uncached': 1962934272,
- 'total_cached': 5318377472, 'total_uncached': 1962934272, 'granularity': 16777216}
+>>> m = bllm.bpu_memory()      # bpu_first 的 S100P，另一个进程加载了 0.8B
+>>> m["regions"], m["used"], m["free"]
+({'ion_carveout': 5368709120, 'ion_cma': 5368709120, 'ion_reserved': 5368709120}, 2565406720, 13540720640)
+>>> m["users"]
+[{'pid': 26726, 'name': 'python', 'user': 'user', 'bytes': 2565406720, 'buffers': 114, 'uses_bpu': True}]
 ```
 
 ### `bllm.load_video(path, fps=2.0, size=448, max_frames=10, with_audio=True, ffmpeg="ffmpeg") -> dict`
