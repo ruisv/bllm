@@ -37,20 +37,25 @@ find_package(Tokenizers QUIET)  # HuggingFace `tokenizers` (Rust) via tokenizers
 # graph layer (`native_graph.h`), which is a thin stable wrapper with nothing worth
 # inlining and was being recompiled into every translation unit. Downstream links ONE
 # thing and gets the include dirs, the hobot runtime, the tokenizer and the fp16 flag.
+#
+# bpurt is required wherever the native backend is built: its BPU memory and load readers
+# are what bllm.bpu_memory() and bllm-bpu-mem report. It is a shared library by necessity
+# (one copy per process holds the BPU), installed on its own; its package also carries bputop.
 set(BLLM_HAVE_NATIVE OFF)
 set(BLLM_HAVE_TOKENIZERS OFF)
 if(Hobot_FOUND)
+  find_package(bpurt REQUIRED)  # bpurt::bpurt — BLLM's own BPU graph runtime
   find_path(NLOHMANN_JSON_INCLUDE_DIR nlohmann/json.hpp)
   if(NOT NLOHMANN_JSON_INCLUDE_DIR)
     message(STATUS "BLLM: nlohmann/json.hpp not found — native backend skipped")
   else()
     add_library(bllm_native src/model_config.cc src/native_graph.cc src/runtime.cc
-                            src/cpu_ops_loader.cc src/bpu_status.cc)
+                            src/cpu_ops_loader.cc)
     target_include_directories(bllm_native PUBLIC
       $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
     target_include_directories(bllm_native PRIVATE ${NLOHMANN_JSON_INCLUDE_DIR} src)
-    target_link_libraries(bllm_native PUBLIC hobot::dnn)
+    target_link_libraries(bllm_native PUBLIC bpurt::bpurt hobot::dnn)
     # dladdr() for runtimeInfo(); a separate libdl on glibc < 2.34.
     target_link_libraries(bllm_native PRIVATE ${CMAKE_DL_LIBS})
     # NativeHybridEngine embeds an fp16 embedding table and converts with __fp16.
@@ -121,17 +126,6 @@ if(NOT BLLM_HAVE_NATIVE)
                   "This is expected on a dev host; build on the board.")
 endif()
 
-# ── bputop ───────────────────────────────────────────────────────────────────
-# Watches the BPU (load, clocks, memory, the processes holding it) from /proc and sysfs alone:
-# no hobot library, so it builds and runs anywhere on the board, conda or not.
-option(BLLM_BUILD_BPUTOP "Build bputop, the BPU monitor" ON)
-if(BLLM_BUILD_BPUTOP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_executable(bputop tools/bputop.cc src/bpu_status.cc)
-  target_include_directories(bputop PRIVATE include)
-  target_compile_definitions(bputop PRIVATE BPUTOP_VERSION="${PROJECT_VERSION}")
-  install(TARGETS bputop RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-endif()
-
 # ── examples / python ────────────────────────────────────────────────────────
 if(BLLM_BUILD_EXAMPLES AND BLLM_HAVE_NATIVE)
   add_subdirectory(examples)
@@ -158,7 +152,7 @@ if(BLLM_HAVE_NATIVE)
 endif()
 
 # The exported target names hobot::dnn / tokenizers::tokenizers, so a consumer needs
-# the Find modules that create them.
+# the Find modules that create them (bpurt::bpurt comes from bpurt's own package).
 install(FILES
   cmake/FindHobot.cmake
   cmake/FindTokenizers.cmake

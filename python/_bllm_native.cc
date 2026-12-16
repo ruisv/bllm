@@ -12,7 +12,6 @@
 
 #include <deque>
 
-#include "bllm/bpu_status.h"
 #include "bllm/native_engine.h"
 #include "bllm/runtime.h"
 #ifdef BLLM_HAVE_TOKENIZERS
@@ -87,13 +86,13 @@ NB_MODULE(_bllm_native, m) {
       },
       nb::arg("proc") = "/proc", nb::arg("device_tree") = "/proc/device-tree",
       "BPU memory, read rather than allocated: the ION regions, what processes hold of them "
-      "and the rest. See bllm::bpuMemory. The paths are for tests.");
+      "and the rest. See bpurt::bpuMemory. The paths are for tests.");
 
   m.def(
       "bpu_memory_of",
       [](int pid, const std::string& proc) { return bllm::bpuMemoryOf(pid, proc); },
       nb::arg("pid"), nb::arg("proc") = "/proc",
-      "The ION buffers process `pid` holds, in bytes. See bllm::bpuMemoryOf.");
+      "The ION buffers process `pid` holds, in bytes. See bpurt::bpuMemoryOf.");
 
   m.def("read_hbm_desc", &bllm::readHbmDesc, "path"_a, "index"_a = 0,
         "The description JSON embedded in an .hbm (\"\" if it has none). Official LLM 2.0 "

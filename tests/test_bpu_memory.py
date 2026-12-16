@@ -294,11 +294,12 @@ def test_cli_load_measures_more_than_the_graphs():
 
 
 # ── bputop ───────────────────────────────────────────────────────────────────
+# bpurt's: BLLM reads BPU memory and load through bpurt, whose package installs it.
 
 def _bputop():
-    for p in (_ROOT / "build" / "bputop", Path(sys.prefix) / "bin" / "bputop"):
-        if p.is_file():
-            return p
+    p = Path(sys.prefix) / "bin" / "bputop"
+    if p.is_file():
+        return p
     found = shutil.which("bputop")
     if not found:
         pytest.skip("bputop not built")

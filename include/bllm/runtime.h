@@ -1,9 +1,9 @@
 #pragma once
 
+#include <bpurt/status.h>
+
 #include <cstdint>
 #include <string>
-
-#include "bllm/bpu_status.h"
 
 namespace bllm {
 
@@ -39,7 +39,15 @@ RuntimeInfo runtimeInfo();
 /// 4 on a board with 12 cores or more).
 void enableCpuOps();
 
-/// BPU memory in use and free: bpuMemory() in bllm/bpu_status.h, which reads it instead of
-/// allocating it.
+/// BPU memory in use and free, and the BPU's load: bpurt's, read from /proc and sysfs,
+/// nothing allocated (bpurt/status.h). The names stay available here.
+using bpurt::BpuCore;
+using bpurt::BpuMemory;
+using bpurt::BpuMemoryUser;
+using bpurt::BpuStatus;
+using bpurt::IonRegion;
+using bpurt::bpuMemory;
+using bpurt::bpuMemoryOf;
+using bpurt::bpuStatus;
 
 }  // namespace bllm
