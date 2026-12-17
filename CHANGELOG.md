@@ -21,20 +21,23 @@ sooner, less BPU memory.
   and the whole cache state after every turn. Checked on an S100P with Qwen3.5 0.8B / 2B / 4B (text and image),
   the official LLM 2.0 Qwen3-0.6B, Qwen3-VL-2B (text and image), MiniCPM5-2B and Qwen3-ASR,
   Qwen2.5-Omni (text and image), the embedder (identical vectors) and π0.5's three graphs.
-  Measured on an S100P (median, back to back, libdnn → bpurt):
+  Measured on an S100P (median, each run its own process, the three runtimes alternating); each
+  cell is libdnn as the vendor ships it → libdnn with BLLM's CPU plugin → bpurt:
 
   | model | prefill chunk | time to first token | decode | BPU memory |
   |---|---|---|---|---|
-  | Qwen3.5-0.8B | 172 → 154 ms | 1.71 → 1.55 s | 19.07 → 19.26 tok/s | −114 MiB |
-  | Qwen3.5-2B | 194 → 177 ms | 1.93 → 1.77 s | 13.48 → 13.60 tok/s | −116 MiB |
-  | Qwen3.5-4B | 404 → 374 ms | 4.03 → 3.74 s | 6.28 → 6.32 tok/s | −312 MiB |
-  | Qwen3-0.6B (LLM 2.0) | 164 → 163 ms | 0.49 → 0.49 s | 40.5 → 41.5 tok/s | −2 MiB |
-  | MiniCPM5-2B (LLM 2.0) | 262 → 261 ms | 0.78 → 0.78 s | 29.0 → 29.9 tok/s | −9 MiB |
+  | Qwen3.5-0.8B | 282 → 172 → 155 ms | 2.83 → 1.72 → 1.55 s | 19.11 → 19.12 → 19.28 tok/s | 1370 → 1370 → 1256 MiB |
+  | Qwen3.5-2B | 306 → 195 → 179 ms | 3.05 → 1.95 → 1.79 s | 13.49 → 13.50 → 13.64 tok/s | 2478 → 2478 → 2362 MiB |
+  | Qwen3.5-4B | 698 → 403 → 375 ms | 6.98 → 4.03 → 3.75 s | 6.28 → 6.29 → 6.33 tok/s | 5637 → 5637 → 5325 MiB |
+  | Qwen3-0.6B (LLM 2.0) | 164 → 164 → 163 ms | 0.49 → 0.49 → 0.49 s | 40.5 → 40.4 → 41.6 tok/s | 968 → 968 → 966 MiB |
+  | MiniCPM5-2B (LLM 2.0) | 262 → 262 → 261 ms | 0.78 → 0.78 → 0.78 s | 29.0 → 29.1 → 29.9 tok/s | 1454 → 1454 → 1445 MiB |
 
   (Qwen3.5: a 32-token chunk, a 300-token prompt; LLM 2.0: a 256-token chunk, a 600-token
-  prompt.) On an S600, Qwen3.5-4B: a prefill chunk 415 → 186 ms (2.24x), the first token of a
-  300-token prompt 4.14 → 1.86 s, decode 14.3 → 14.8 tok/s, BPU memory 17.7 → 13.5 GiB, and a
-  970-token prompt with a 96-token reply 20.2 → 12.7 s.
+  prompt.) BLLM's plugin is what makes libdnn's Qwen3.5 prefill fast (its MatMul runs on the CPU);
+  the LLM 2.0 graphs have no CPU MatMul. On an S600, Qwen3.5-4B, libdnn with the plugin → bpurt: a
+  prefill chunk 415 → 186 ms (2.24x), the first token of a 300-token prompt 4.14 → 1.86 s, decode
+  14.3 → 14.8 tok/s, BPU memory 17711 → 13476 MiB, and a 970-token prompt with a 96-token reply
+  20.2 → 12.7 s.
 - **A file bpurt does not support runs on libdnn**, with one line on stderr giving the reason;
   graphs that pass buffers to each other (a text model's decode and prefill) always share one
   runtime. `BLLM_RUNTIME=dnn` puts every model of the process on libdnn.

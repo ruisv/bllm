@@ -710,6 +710,24 @@ replies, prompts of 400–800 tokens:
 | Qwen3.5-4B ctx4096 | S100P | 14.94 s | **9.03 s** (1.65x) |
 | Qwen3.5-4B ctx4096 | S600 | 14.58 s | **7.88 s** (1.85x) |
 
+### Runtimes compared
+
+The same model files, the same tokens, on three runtimes (S100P, median, each run its own process, the
+three alternating; each cell is **libdnn as the vendor ships it / libdnn with BLLM's CPU plugin /
+bpurt (the default)**; details in [CHANGELOG.md](CHANGELOG.md), 0.12.0):
+
+| model | prefill chunk | time to first token | BPU memory |
+|---|---|---|---|
+| Qwen3.5-0.8B | 282 / 172 / **155** ms | 2.83 / 1.72 / **1.55** s | 1370 / 1370 / **1256** MiB |
+| Qwen3.5-2B | 306 / 195 / **179** ms | 3.05 / 1.95 / **1.79** s | 2478 / 2478 / **2362** MiB |
+| Qwen3.5-4B | 698 / 403 / **375** ms | 6.98 / 4.03 / **3.75** s | 5637 / 5637 / **5325** MiB |
+| Qwen3-0.6B (LLM 2.0) | 164 / 164 / **163** ms | 0.49 / 0.49 / 0.49 s | 968 / 968 / **966** MiB |
+| MiniCPM5-2B (LLM 2.0) | 262 / 262 / **261** ms | 0.78 / 0.78 / 0.78 s | 1454 / 1454 / **1445** MiB |
+
+Qwen3.5's prefill has a MatMul on the CPU: libdnn as shipped runs the vendor's scalar kernel, BLLM's
+plugin and bpurt a NEON one; decode is almost all BPU and the same on all three. On an S600 a Qwen3.5-4B
+prefill chunk goes from 415 ms on libdnn (with the plugin) to 186 ms on bpurt.
+
 ## Supported models
 
 These run through one config-free path (auto model-type, auto chat template, per-model

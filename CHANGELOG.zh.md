@@ -17,19 +17,22 @@ BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以�
   CPU 算子）逐 token 相同；文本会话里每个 token 的对数概率和每轮之后的全部缓存状态也相同。在 S100P
   上验证了 Qwen3.5 0.8B / 2B / 4B（文本与图文），官方 LLM 2.0 的 Qwen3-0.6B、Qwen3-VL-2B（文本与图文）、
   MiniCPM5-2B 和 Qwen3-ASR，Qwen2.5-Omni（文本与图文），嵌入模型（向量逐位相同）以及 π0.5 的三张图。
-  S100P 上实测（中位数，背靠背，libdnn → bpurt）：
+  S100P 上实测（中位数，每次运行一个进程，三种运行时交替）；每格依次是厂商原样的 libdnn → 加 BLLM CPU
+  插件的 libdnn → bpurt：
 
   | 模型 | 每块 prefill | 首字延迟 | decode | BPU 内存 |
   |---|---|---|---|---|
-  | Qwen3.5-0.8B | 172 → 154 ms | 1.71 → 1.55 s | 19.07 → 19.26 tok/s | −114 MiB |
-  | Qwen3.5-2B | 194 → 177 ms | 1.93 → 1.77 s | 13.48 → 13.60 tok/s | −116 MiB |
-  | Qwen3.5-4B | 404 → 374 ms | 4.03 → 3.74 s | 6.28 → 6.32 tok/s | −312 MiB |
-  | Qwen3-0.6B（LLM 2.0） | 164 → 163 ms | 0.49 → 0.49 s | 40.5 → 41.5 tok/s | −2 MiB |
-  | MiniCPM5-2B（LLM 2.0） | 262 → 261 ms | 0.78 → 0.78 s | 29.0 → 29.9 tok/s | −9 MiB |
+  | Qwen3.5-0.8B | 282 → 172 → 155 ms | 2.83 → 1.72 → 1.55 s | 19.11 → 19.12 → 19.28 tok/s | 1370 → 1370 → 1256 MiB |
+  | Qwen3.5-2B | 306 → 195 → 179 ms | 3.05 → 1.95 → 1.79 s | 13.49 → 13.50 → 13.64 tok/s | 2478 → 2478 → 2362 MiB |
+  | Qwen3.5-4B | 698 → 403 → 375 ms | 6.98 → 4.03 → 3.75 s | 6.28 → 6.29 → 6.33 tok/s | 5637 → 5637 → 5325 MiB |
+  | Qwen3-0.6B（LLM 2.0） | 164 → 164 → 163 ms | 0.49 → 0.49 → 0.49 s | 40.5 → 40.4 → 41.6 tok/s | 968 → 968 → 966 MiB |
+  | MiniCPM5-2B（LLM 2.0） | 262 → 262 → 261 ms | 0.78 → 0.78 → 0.78 s | 29.0 → 29.1 → 29.9 tok/s | 1454 → 1454 → 1445 MiB |
 
-  （Qwen3.5：每块 32 token，提示 300 token；LLM 2.0：每块 256 token，提示 600 token。）S600 上
-  Qwen3.5-4B：prefill 每块 415 → 186 ms（2.24 倍），300 token 提示的首字 4.14 → 1.86 s，decode
-  14.3 → 14.8 tok/s，BPU 内存 17.7 → 13.5 GiB，970 token 的提示加 96 token 的回答 20.2 → 12.7 s。
+  （Qwen3.5：每块 32 token，提示 300 token；LLM 2.0：每块 256 token，提示 600 token。）libdnn 上
+  Qwen3.5 的 prefill 快，靠的是 BLLM 的插件（它的 MatMul 在 CPU 上）；LLM 2.0 的图没有 CPU 上的 MatMul。
+  S600 上 Qwen3.5-4B，加插件的 libdnn → bpurt：prefill 每块 415 → 186 ms（2.24 倍），300 token 提示的首字
+  4.14 → 1.86 s，decode 14.3 → 14.8 tok/s，BPU 内存 17711 → 13476 MiB，970 token 的提示加 96 token 的
+  回答 20.2 → 12.7 s。
 - **bpurt 不支持的文件改由 libdnn 跑**，stderr 上有一行说明原因；互相传缓冲的图（文本模型的 decode 和
   prefill）总在同一个运行时上。`BLLM_RUNTIME=dnn` 让本进程所有模型都跑在 libdnn 上。
 - `bllm.runtime_info()` 列出每个已加载文件的运行时（`models`）、默认运行时（`runtime`）、
