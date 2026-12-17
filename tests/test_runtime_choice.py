@@ -6,8 +6,8 @@ then). Board only; each case skips without the model it needs:
 
     BLLM_TEST_NATIVE_DIR      any model directory (model.json), e.g. a Qwen3.5 package
     BLLM_TEST_OFFICIAL_DIR    an official LLM 2.0 text package (the dense engine)
-    BLLM_TEST_REFUSED_HBM     an .hbm bpurt refuses (e.g. a CPU operator it has no kernel
-                              for), with BLLM_TEST_REFUSED_GRAPH its graph name
+    BLLM_TEST_REFUSED_HBM     any .hbm, with BLLM_TEST_REFUSED_GRAPH its graph name: the test
+                              has bpurt refuse it (BPURT_REFUSE, bpurt's hook for this)
     BLLM_TEST_OFFICIAL_VLM_DIR  an official LLM 2.0 package with a vision tower (for the
                               description check; the text package works too)
 """
@@ -99,7 +99,7 @@ def test_a_refused_file_runs_on_libdnn():
         pytest.skip("set BLLM_TEST_REFUSED_HBM and BLLM_TEST_REFUSED_GRAPH")
     if not os.path.exists(probe):
         pytest.skip("bllm_graph_probe is built in the build tree only")
-    e = dict(os.environ)
+    e = dict(os.environ, BPURT_REFUSE=hbm)   # bpurt refuses this file, whatever it holds
     e.pop("BLLM_RUNTIME", None)
     p = subprocess.run([probe, "--model", hbm, "--graph", graph], env=e, capture_output=True,
                        text=True, timeout=300)
