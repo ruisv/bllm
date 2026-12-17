@@ -7,6 +7,8 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-17
+
 BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以前一样，首字更早，BPU 内存更省。
 
 ### 变更
@@ -26,7 +28,8 @@ BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以�
   | MiniCPM5-2B（LLM 2.0） | 262 → 261 ms | 0.78 → 0.78 s | 29.0 → 29.9 tok/s | −9 MiB |
 
   （Qwen3.5：每块 32 token，提示 300 token；LLM 2.0：每块 256 token，提示 600 token。）S600 上
-  Qwen3.5-4B 的 prefill 每块 186 ms，970 token 的提示加 96 token 的回答从 20.2 s 缩短到 12.7 s。
+  Qwen3.5-4B：prefill 每块 415 → 186 ms（2.24 倍），300 token 提示的首字 4.14 → 1.86 s，decode
+  14.3 → 14.8 tok/s，BPU 内存 17.7 → 13.5 GiB，970 token 的提示加 96 token 的回答 20.2 → 12.7 s。
 - **bpurt 不支持的文件改由 libdnn 跑**，stderr 上有一行说明原因；互相传缓冲的图（文本模型的 decode 和
   prefill）总在同一个运行时上。`BLLM_RUNTIME=dnn` 让本进程所有模型都跑在 libdnn 上。
 - `bllm.runtime_info()` 列出每个已加载文件的运行时（`models`）、默认运行时（`runtime`）、
@@ -891,7 +894,10 @@ snapshot 原语时，服务端降级为完整重新 prefill，并在启动时说
 - **打包** —— linux-aarch64 的 conda 包（`bllm`、`libbllm`、`tokenizers-cpp`）；C++ 使用方可用
   `find_package(bllm)`。
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.3...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/ruisv/bllm/compare/v0.11.1...v0.12.0
+[0.11.1]: https://github.com/ruisv/bllm/compare/v0.11.0...v0.11.1
+[0.11.0]: https://github.com/ruisv/bllm/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/ruisv/bllm/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/ruisv/bllm/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ruisv/bllm/compare/v0.10.0...v0.10.1

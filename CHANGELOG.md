@@ -8,6 +8,8 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-17
+
 BLLM runs its graphs on bpurt, its own BPU runtime: the same tokens as before, the first token
 sooner, less BPU memory.
 
@@ -30,8 +32,9 @@ sooner, less BPU memory.
   | MiniCPM5-2B (LLM 2.0) | 262 → 261 ms | 0.78 → 0.78 s | 29.0 → 29.9 tok/s | −9 MiB |
 
   (Qwen3.5: a 32-token chunk, a 300-token prompt; LLM 2.0: a 256-token chunk, a 600-token
-  prompt.) On an S600 the Qwen3.5-4B prefill takes 186 ms a chunk, and a 970-token prompt with
-  a 96-token reply takes 12.7 s instead of 20.2 s.
+  prompt.) On an S600, Qwen3.5-4B: a prefill chunk 415 → 186 ms (2.24x), the first token of a
+  300-token prompt 4.14 → 1.86 s, decode 14.3 → 14.8 tok/s, BPU memory 17.7 → 13.5 GiB, and a
+  970-token prompt with a 96-token reply 20.2 → 12.7 s.
 - **A file bpurt does not support runs on libdnn**, with one line on stderr giving the reason;
   graphs that pass buffers to each other (a text model's decode and prefill) always share one
   runtime. `BLLM_RUNTIME=dnn` puts every model of the process on libdnn.
@@ -1165,7 +1168,10 @@ driving compiled `.hbm` graphs natively on the BPU (hbDNN / hbUCP), no extra LLM
 - **Packaging** — conda packages (`bllm`, `libbllm`, `tokenizers-cpp`) for linux-aarch64;
   `find_package(bllm)` for C++ consumers.
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.10.3...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/ruisv/bllm/compare/v0.11.1...v0.12.0
+[0.11.1]: https://github.com/ruisv/bllm/compare/v0.11.0...v0.11.1
+[0.11.0]: https://github.com/ruisv/bllm/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/ruisv/bllm/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/ruisv/bllm/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ruisv/bllm/compare/v0.10.0...v0.10.1
