@@ -351,6 +351,9 @@ void Graph::init(PackedHbm& model, const char* name) {
   if (rt_ == Runtime::Bpurt) {
     bpurt::GraphOptions o;
     o.cpu_threads = cpuThreads();
+    // BLLM's own MatMul, the one its CPU plugin gives libdnn: the two runtimes then compute
+    // the same tokens, and it is the faster kernel.
+    o.matmul = bpurt::MatMulKernel::Fused;
     bg_ = std::make_unique<bpurt::Graph>(model.model(name), name, o);
     const bpurt::GraphInfo& info = bg_->info();
     ic = (int)info.inputs.size();

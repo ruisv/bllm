@@ -44,8 +44,10 @@ sooner, less BPU memory.
 - BLLM's CPU kernels (`libbllm_cpu_ops.so`) serve models on libdnn only; `BLLM_CPU_OPS_THREADS`
   sets the CPU threads on both runtimes. `set_bpu_priority` maps onto the driver's levels as
   libdnn does (255, 254, everything below).
-- **Building the native backend needs bpurt** (`find_package(bpurt REQUIRED)`, a shared library
-  installed on its own); `bllmConfig.cmake` finds it for downstream projects.
+- **Building the native backend needs bpurt 0.2** (`find_package(bpurt 0.2 REQUIRED)`, a shared
+  library installed on its own); `bllmConfig.cmake` finds it for downstream projects. bpurt's
+  default f32 MatMul is now the vendor's exact one; BLLM asks for its own fused kernel, the one
+  its CPU plugin gives libdnn, so the two runtimes still compute the same tokens.
 
 ### Fixed
 - **`bllm-bpu-mem` and `bllm.bpu_memory()` no longer allocate to measure.** They found the free

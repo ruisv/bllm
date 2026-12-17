@@ -35,8 +35,9 @@ BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以�
   BPU 内存：bpurt 直接从文件里读描述。
 - BLLM 的 CPU 算子（`libbllm_cpu_ops.so`）只给跑在 libdnn 上的模型用；`BLLM_CPU_OPS_THREADS` 两个运行时
   都管。`set_bpu_priority` 映射到驱动的级别与 libdnn 相同（255、254、其余）。
-- **编译原生后端需要 bpurt**（`find_package(bpurt REQUIRED)`，单独安装的共享库）；`bllmConfig.cmake`
-  会替下游工程找到它。
+- **编译原生后端需要 bpurt 0.2**（`find_package(bpurt 0.2 REQUIRED)`，单独安装的共享库）；
+  `bllmConfig.cmake` 会替下游工程找到它。bpurt 默认的 f32 MatMul 改成了与厂商逐位一致的那个；BLLM
+  指定用自己的乘加融合核（也就是它给 libdnn 的 CPU 插件里那个），两个运行时算出的 token 仍然相同。
 
 ### 修复
 - **`bllm-bpu-mem` 和 `bllm.bpu_memory()` 不再靠分配来测。** 以前把空闲 BPU 内存全部分配一遍来测，
