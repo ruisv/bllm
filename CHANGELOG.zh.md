@@ -44,6 +44,10 @@ BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以�
 - **编译原生后端需要 bpurt 0.2**（`find_package(bpurt 0.2 REQUIRED)`，单独安装的共享库）；
   `bllmConfig.cmake` 会替下游工程找到它。bpurt 默认的 f32 MatMul 改成了与厂商逐位一致的那个；BLLM
   指定用自己的乘加融合核（也就是它给 libdnn 的 CPU 插件里那个），两个运行时算出的 token 仍然相同。
+- **`bllm.bpu_memory()` 返回的字典变了**：`regions`、`capacity`、`used`、`free`、`users`（谁占了多少）、
+  `largest_region`、`spans_regions`、`complete`，不再是最大可分配块和总量。`total` 参数会被忽略并给出
+  警告；`bllm-bpu-mem --quick` 仍可传，不起作用。
+- 删除 C++ 的 `probeBpuMemory()`，改用 `bpuMemory()`。
 
 ### 修复
 - **`bllm-bpu-mem` 和 `bllm.bpu_memory()` 不再靠分配来测。** 以前把空闲 BPU 内存全部分配一遍来测，
@@ -62,12 +66,6 @@ BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以�
   进程。只读 /proc 和 sysfs，不依赖 hobot 库，随 bpurt 安装；`--once` / `--json` 输出一次快照。
 - C++ 的 `bllm::bpuMemory()`、`bpuMemoryOf(pid)`、`bpuStatus()`（`bllm/runtime.h`），同样的数字，不依赖
   hobot：用的是 bpurt 的（`bpurt/status.h`）。
-
-### 变更
-- **`bllm.bpu_memory()` 返回的字典变了**：`regions`、`capacity`、`used`、`free`、`users`（谁占了多少）、
-  `largest_region`、`spans_regions`、`complete`，不再是最大可分配块和总量。`total` 参数会被忽略并给出
-  警告；`bllm-bpu-mem --quick` 仍可传，不起作用。
-- 删除 C++ 的 `probeBpuMemory()`，改用 `bpuMemory()`。
 
 ## [0.11.1] — 2026-12-15
 
