@@ -49,19 +49,26 @@ class NativeLlm {
       hybrid_->set_prefill_pads(cfg_.prefill_pads);
       if (cfg_.prefill_min_tail > 0) hybrid_->set_prefill_min_tail(cfg_.prefill_min_tail);
     } else {
-      dense_ = std::make_unique<NativeEngine>(cfg_.hbm);
-      // An official LLM 2.0 graph takes embeddings, not ids: the package's fp16
-      // `*_embed_tokens.bin` is the table, named by model.json's `embed`.
+      // Any dense text tower: our own and the official LLM 2.0 graphs, or an Omni
+      // package's text tower on its own (bllm.load(omni, vision=False)).
+      const std::vector<NativeEngine::Graphs> graphs = {
+          {"prefill", "decode"}, {"text_model_prefill", "text_model_decode"}};
+      dense_ = std::make_unique<NativeEngine>(cfg_.hbm, graphs);
+      // An official LLM 2.0 graph or an Omni text tower takes embeddings, not ids: the
+      // package's fp16 embedding table is named by model.json's `embed`.
       if (dense_->needs_embedder()) {
-        if (dense_->embed_input())
-          throw std::runtime_error("[bllm] '" + cfg_.name + "' is an Omni text tower (host "
-                                   "rope); load it as arch=\"omni\" with bllm::NativeVlm");
         if (cfg_.embed.empty())
-          throw std::runtime_error("[bllm] '" + cfg_.name + "' is an LLM 2.0 graph (embedding "
-                                   "input) but model.json has no \"embed\" table — point it at "
-                                   "the package's *_embed_tokens.bin");
+          throw std::runtime_error("[bllm] '" + cfg_.name + "' takes embeddings, not token "
+                                   "ids, but model.json has no \"embed\" table — point it at "
+                                   "the package's embedding table (*_embed_tokens.bin)");
         embed_ = std::make_unique<EmbedTable>(cfg_.embed, dense_->vocab(), dense_->hidden());
         dense_->set_embedder([t = embed_.get()](int id, float* dst) { t->lookup(id, dst); });
+        // The Omni tower takes its rope from the host: the same base and mrope split its
+        // multimodal session uses. On text every token's three positions are equal, so
+        // the split cannot change a value — it is passed so the two sessions stay one
+        // code path.
+        if (dense_->embed_input())
+          dense_->set_rope(cfg_.rope_theta, cfg_.mrope_section, cfg_.mrope_interleaved);
       }
     }
     // A multi-core .hbm (nash-p / S600) MUST be submitted to specific BPU cores — the

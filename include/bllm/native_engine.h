@@ -74,35 +74,47 @@ class NativeEngine {
  public:
   enum class InputMode { Token, Embed, EmbedPos };
 
+  // A prefill/decode graph pair, by name inside the .hbm.
+  struct Graphs { const char* prefill; const char* decode; };
+
   explicit NativeEngine(const std::string& hbm,
                         const char* prefill_name = "prefill",
-                        const char* decode_name = "decode") {
+                        const char* decode_name = "decode")
+      : NativeEngine(hbm, std::vector<Graphs>{{prefill_name, decode_name}}) {}
+
+  // Drive the first pair in `pairs` that the .hbm carries both graphs of — for a caller
+  // that takes any dense text tower: our own and the official LLM 2.0 graphs are
+  // prefill/decode, Qwen2.5-Omni's text tower is text_model_prefill/text_model_decode.
+  NativeEngine(const std::string& hbm, const std::vector<Graphs>& pairs) {
     packed_.load({hbm});
     // Fail with a HINT, not a cryptic "Model not exists: prefill". The most common
     // mistake is pointing this DENSE engine at a HYBRID (Qwen3.5 Gated-DeltaNet/SSM)
     // .hbm, whose graph is named "qwen35" (no prefill/decode) and which also needs a
     // host embed table — so the dense prefill/decode lookup below would abort deep in
     // the DNN layer with no guidance. Check the graph names first and say what to use.
+    const Graphs* use = nullptr;
     {
-      bool hasPrefill = false, hasDecode = false;
-      std::string avail;
-      for (const std::string& n : packed_.graphNames()) {
-        if (!avail.empty()) avail += ", ";
-        avail += n;
-        if (n == prefill_name) hasPrefill = true;
-        if (n == decode_name) hasDecode = true;
-      }
-      if (!hasPrefill || !hasDecode)
+      const std::vector<std::string> names = packed_.graphNames();
+      auto has = [&names](const char* n) {
+        return std::find(names.begin(), names.end(), n) != names.end();
+      };
+      for (const Graphs& g : pairs)
+        if (has(g.prefill) && has(g.decode)) { use = &g; break; }
+      if (!use) {
+        std::string want, avail;
+        for (const Graphs& g : pairs)
+          want += (want.empty() ? "'" : " or '") + std::string(g.prefill) + "'/'" + g.decode + "'";
+        for (const std::string& n : names) avail += (avail.empty() ? "" : ", ") + n;
         throw std::runtime_error(
-            "[native] this .hbm has no dense '" + std::string(prefill_name) + "'/'" +
-            std::string(decode_name) + "' graphs (found: [" + avail + "]).\n"
+            "[native] this .hbm has no dense " + want + " graphs (found: [" + avail + "]).\n"
             "  NativeEngine / bllm_selfengine drives DENSE models only.\n"
             "  For a hybrid Qwen3.5 (Gated-DeltaNet/SSM) model use the hybrid path:\n"
             "    bllm_qwen35 --hbm <model>.hbm --embed <embed_tokens>.bin --ids \"..\"\n"
             "  or, simplest, bllm.load(<model_dir>) which auto-routes by arch.");
+      }
     }
-    prefill_.init(packed_, prefill_name);
-    decode_.init(packed_, decode_name);
+    prefill_.init(packed_, use->prefill);
+    decode_.init(packed_, use->decode);
 
     // outputs are [logits] + K[L] + V[L]; inputs are [fixed…] + K[L] + V[L].
     nLayers_ = (decode_.outCount() - 1) / 2;
@@ -347,9 +359,9 @@ class NativeEngine {
  private:
   void writeState(std::ostream& f) {
     if (!curLogits_) throw std::runtime_error("[native] no state to save — feed a prompt first");
-    // EmbedPos is fine: positions are the graph's, and maxPos_ travels in the header.
-    if (mode_ == InputMode::Embed)
-      throw std::runtime_error("[native] save_state is not supported on the Omni embed path");
+    // Either embed contract is fine: the only position state is maxPos_, which travels in
+    // the header — EmbedPos hands positions to the graph, Embed (Omni) recomputes its
+    // host rope from them.
     if (P_ > cacheLen_) throw std::runtime_error("[native] cannot snapshot a context past cache_len");
     const int32_t hdr[] = {kStateMagic, nLayers_, (int32_t)rowK_, (int32_t)rowV_, vocab_,
                            cacheLen_, P_, maxPos_};

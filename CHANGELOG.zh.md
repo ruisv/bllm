@@ -44,6 +44,11 @@ BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以�
   S100P 上发生过）。现在 ION 区域从设备树读，每个进程占了多少从内核按进程列出的缓冲读：不做任何
   分配，几毫秒完成，还能说出是谁占着。普通用户只看得到自己的进程，sudo 才看得到全部。`--load`
   精确量出加载它的进程占了多少。
+- **`bllm.load(omni, vision=False)` 能用了。** 它把 Qwen2.5-Omni 的文本塔单独当作纯文本会话加载，不带视觉和
+  音频塔，但以前一加载就失败：文本会话找名为 `prefill`/`decode` 的图（Omni 文本塔的图叫
+  `text_model_prefill`/`text_model_decode`），而且拒收由主机计算 rope 的文本塔。现在按多模态会话用的
+  rope 底数和 mrope 划分来驱动它，纯文本轮的回复与多模态会话逐 token 相同；`snapshot()`/`save_state()`
+  在它上面也能用了。
 
 ### 新增
 - **`bputop`**：BPU 版的 `top`。每个核的负载和历史曲线、频率与调频策略、温度、BPU 内存，以及占着它的

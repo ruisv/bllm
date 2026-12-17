@@ -55,6 +55,12 @@ sooner, less BPU memory.
   process holds from the kernel's per-process list of its buffers: nothing is allocated, it takes
   milliseconds, and it also says who holds the memory. As a regular user only your own processes
   are seen; with sudo, every process. `--load` measures exactly what the loading process took.
+- **`bllm.load(omni, vision=False)` works.** It gives Qwen2.5-Omni's text tower as a plain text
+  session, without the vision and audio towers, but failed on loading: the text session looked
+  for graphs named `prefill`/`decode` (the Omni tower's are `text_model_prefill`/
+  `text_model_decode`) and refused a tower that takes its rope from the host. It now drives that
+  tower with the rope base and mrope split its multimodal session uses, and replies to a text turn
+  token for token as the multimodal session does. `snapshot()`/`save_state()` work on it too.
 
 ### Added
 - **`bputop`**: like `top` for the BPU. Load per core with a history chart, clock and governor,
