@@ -7,6 +7,18 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+### 修复
+- **S600 上 libdnn 跑长提示，每次结果都一样了。** Qwen3.5 的 prefill 图把与递归（Gated DeltaNet）状态
+  相乘的 MatMul 放在 CPU 上，它们直接从 BLLM 的缓冲读状态，而这个缓冲是上一块里 BPU 写的。BLLM 从来
+  没有对它做 invalidate。缓存在两个缓冲之间轮换，所以 CPU 里可能还留着两块之前读同一个缓冲时的缓存行，
+  于是读到一部分旧状态。在 S600 上（Qwen3.5-4B，4 核图），一次喂完的 991 token 提示 30 次里有 13 次
+  结果不同，长一倍的提示 9 次里有 7 次，厂商原样的 libdnn 和加了 BLLM CPU 算子的都一样；第一个出错的值
+  总在 CPU 会读其状态的那一层。现在 libdnn 上每个 prefill 块之前先对递归缓存做 invalidate（这个模型约
+  50 MB，每块 415 ms 里占 0.9 ms）。之后这个提示跑了 48 次，一半经 `chat()`、一半一次喂完，全部与逐块
+  喂逐位一致（96 token 回答之后的状态和每个 token 的对数概率；一次喂完的那些，提示之后的状态也一致）；
+  加 BLLM CPU 算子时也与 bpurt 逐位一致。bpurt 自己会对它的 CPU 节点要读的内存做 invalidate，每次都对。
+  S100P 的图读状态的方式相同，但从没出现过；在 S100P 上，输出逐 token 不变，速度也不变。
+
 ## [0.12.0] — 2026-12-17
 
 BLLM 的图改由自己的 BPU 运行时 bpurt 来跑：输出的 token 和以前一样，首字更早，BPU 内存更省。

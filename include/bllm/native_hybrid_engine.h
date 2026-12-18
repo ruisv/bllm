@@ -12,11 +12,13 @@
 //   * Zero-copy cache ping-pong: every cache is double-buffered; each step binds
 //     one buffer set as inputs and the other as outputs, then swaps. No per-token
 //     memcpy of the (large) mixed caches.
-//   * Caches are BPU-write then BPU-read only — the CPU never touches them, so
-//     they need NO cache flush. Only the small CPU-written inputs (x/cos/sin/mask)
-//     are cleaned and the logits output invalidated. The one exception is a padded
-//     prefill chunk, whose pad rows the host moves out of the K/V windows
-//     (dropPadRows), maintaining exactly the rows it touches.
+//   * BLLM's own code never reads or writes the caches, so they mostly need no cache
+//     maintenance. Only the small CPU-written inputs (x/cos/sin/mask) are cleaned and
+//     the logits output invalidated. Two exceptions: a padded prefill chunk, whose pad
+//     rows the host moves out of the K/V windows (dropPadRows), maintaining exactly the
+//     rows it touches; and a prefill graph on libdnn, whose CPU nodes read the
+//     recurrent caches the BPU wrote, so those are invalidated before every chunk
+//     (see prefillChunk).
 //   * Embedding lookup is host-side from an fp16 table (aarch64 native __fp16).
 //
 #pragma once
@@ -596,6 +598,7 @@ class NativeHybridEngine {
     // doing so.
     pg.setRetryAfterRelease(true);
     pg.sched = g_.sched;
+    invalRecurrent_ = pg.runtime() == native_detail::Runtime::Dnn;   // see prefillChunk()
     pg_ = std::move(pg);
     ph_ = true;
   }
@@ -679,6 +682,21 @@ class NativeHybridEngine {
       pg_.bindIn(kFixedIn + c, cur[c]);
       pg_.bindOut(1 + c, nxt[c]);
     }
+    // libdnn: invalidate the recurrent caches this chunk reads. The compiler puts the
+    // chunk's MatMuls against the Gated DeltaNet state on the CPU, and they read the state
+    // input in place, from our buffer, which the BPU wrote in the previous chunk or step.
+    // The caches alternate between two buffers, so the CPU may have read this same buffer
+    // two chunks ago, and some of those lines can still be in its caches; without the
+    // invalidate it reads part of an old state. bpurt invalidates what its CPU nodes read itself;
+    // libdnn leaves a graph input's cache to whoever owns the buffer. On an S600
+    // (Qwen3.5-4B, four-core graphs, with or without BLLM's CPU kernels) a 991-token prompt
+    // fed in one call, 31 chunks back to back, came out different on 13 of 30 runs, and the
+    // first wrong value was always in a layer whose state the CPU reads. The attention K/V
+    // windows are left alone: only BPU segments read them. The recurrent caches are about
+    // 50 MB on that model and take ~0.9 ms a chunk to invalidate.
+    if (invalRecurrent_)
+      for (int c = 0; c < nCache_; ++c)
+        if (!kvRow_[c]) cur[c].inval();
     pg_.infer();                                         // every output is bound
     pLogitMem_.inval();
     // Only the LAST row's logits matter — they seed the next sampled token. Copy
@@ -737,6 +755,7 @@ class NativeHybridEngine {
   // optional seq_len=N_ prefill graph; !ph_ means chunk=1 as before
   native_detail::Graph pg_;
   bool ph_ = false;
+  bool invalRecurrent_ = false;   // libdnn: invalidate the recurrent caches before a chunk
   std::vector<Mem> pFixedMem_;
   Mem pLogitMem_;
   int64_t pLogitStride_ = 0;

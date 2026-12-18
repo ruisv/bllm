@@ -8,6 +8,23 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **A long prompt on libdnn comes out the same every time on an S600.** A Qwen3.5 prefill graph
+  runs the MatMuls against the recurrent (Gated DeltaNet) state on the CPU, and they read the
+  state straight from BLLM's buffer, which the BPU wrote in the previous chunk. BLLM never
+  invalidated that buffer. The caches alternate between two buffers, so the CPU could still hold
+  lines from reading the same one two chunks earlier, and read part of an old state. On an S600
+  (Qwen3.5-4B, four-core graphs) a 991-token prompt fed in one call came out different on 13 of
+  30 runs, and one twice as long on 7 of 9, with libdnn as shipped and with BLLM's CPU kernels;
+  the first wrong value was always in a layer whose state the CPU reads. Each prefill chunk on
+  libdnn now invalidates the recurrent caches first (about 50 MB on that model, 0.9 ms of a 415 ms
+  chunk). Then 48 of 48 runs of that prompt, half through `chat()` and half fed in one call,
+  matched feeding it one chunk per call bit for bit (the state after a 96-token reply and every
+  token's log-probability; for those fed in one call, the state after the prompt too), and with
+  BLLM's CPU kernels they matched bpurt. bpurt invalidates what its own CPU nodes read and was
+  right in every run. The S100P, whose graphs read the state the same way, never showed it; there
+  the output is unchanged token for token and so is the speed.
+
 ## [0.12.0] — 2026-12-17
 
 BLLM runs its graphs on bpurt, its own BPU runtime: the same tokens as before, the first token
