@@ -7,6 +7,8 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.12.1] — 2026-12-18
+
 ### 修复
 - **S600 上 libdnn 跑长提示，每次结果都一样了。** Qwen3.5 的 prefill 图把与递归（Gated DeltaNet）状态
   相乘的 MatMul 放在 CPU 上，它们直接从 BLLM 的缓冲读状态，而这个缓冲是上一块里 BPU 写的。BLLM 从来
@@ -907,7 +909,8 @@ snapshot 原语时，服务端降级为完整重新 prefill，并在启动时说
 - **打包** —— linux-aarch64 的 conda 包（`bllm`、`libbllm`、`tokenizers-cpp`）；C++ 使用方可用
   `find_package(bllm)`。
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/ruisv/bllm/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/ruisv/bllm/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/ruisv/bllm/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/ruisv/bllm/compare/v0.10.3...v0.11.0

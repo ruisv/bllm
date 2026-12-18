@@ -8,6 +8,8 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.1] — 2026-12-18
+
 ### Fixed
 - **A long prompt on libdnn comes out the same every time on an S600.** A Qwen3.5 prefill graph
   runs the MatMuls against the recurrent (Gated DeltaNet) state on the CPU, and they read the
@@ -1186,7 +1188,8 @@ driving compiled `.hbm` graphs natively on the BPU (hbDNN / hbUCP), no extra LLM
 - **Packaging** — conda packages (`bllm`, `libbllm`, `tokenizers-cpp`) for linux-aarch64;
   `find_package(bllm)` for C++ consumers.
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/ruisv/bllm/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/ruisv/bllm/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/ruisv/bllm/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/ruisv/bllm/compare/v0.10.3...v0.11.0
