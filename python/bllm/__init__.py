@@ -540,8 +540,32 @@ if _HAVE_NATIVE:
 
         @property
         def vision_image_size(self) -> int:
-            """Square side the tower was compiled for; sample frames at it."""
+            """Square side the tower was compiled for; sample frames at it. 0 for a tower
+            that keeps each image's aspect ratio (PaddleOCR-VL)."""
             return self._vlm.vision_image_size
+
+        @property
+        def last_image_grid(self) -> "tuple[int, int]":
+            """PaddleOCR-VL: (rows, cols) of decoder tokens the last image took."""
+            return tuple(self._vlm.last_image_grid)
+
+        @property
+        def last_image_bucket(self) -> int:
+            """PaddleOCR-VL: the patch-count bucket the last image's tower ran in."""
+            return self._vlm.last_image_bucket
+
+        def encode_image(self, image):
+            """PaddleOCR-VL: one image's decoder rows, ``[rows * cols, hidden]`` float32 (raster
+            order; ``last_image_grid`` gives rows, cols), without touching the conversation."""
+            return self._vlm.encode_image(_images([image])[0])
+
+        def chat_rows(self, text: str, rows, rows_h: int, rows_w: int, max_new: int = 256) -> str:
+            """One turn whose image is given as decoder rows instead of pixels (``[rows_h *
+            rows_w, hidden]``, raster order) — e.g. a float reference's image features, which
+            measures the decoder apart from the vision tower."""
+            import numpy as np
+            return self._vlm.chat_rows(text, np.ascontiguousarray(rows, dtype=np.float32),
+                                       rows_h, rows_w, max_new)
 
         @property
         def last_decode_tps(self) -> float:

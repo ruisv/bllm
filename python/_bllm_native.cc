@@ -6,6 +6,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/function.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/unordered_map.h>
 #include <nanobind/stl/vector.h>
@@ -129,6 +130,35 @@ NB_MODULE(_bllm_native, m) {
       "cv2.resize(image, (width, height), interpolation=cv2.INTER_CUBIC), bit for bit, without "
       "OpenCV: how an official LLM 2.0 VLM package's image is brought to its tower's side. "
       "Exposed so the equivalence can be checked against cv2.");
+
+  m.def(
+      "resize_bicubic_pil",
+      [](nb::ndarray<const uint8_t, nb::ndim<3>, nb::c_contig, nb::device::cpu> img, int width,
+         int height) {
+        const int h = (int)img.shape(0), w = (int)img.shape(1), c = (int)img.shape(2);
+        if (width <= 0 || height <= 0) throw std::runtime_error("[bllm] bad target size");
+        std::vector<uint8_t> dst;
+        bllm::navit_detail::resizePil(img.data(), w, h, c, dst, width, height);
+        auto* out = new uint8_t[dst.size()];
+        std::memcpy(out, dst.data(), dst.size());
+        nb::capsule owner(out, [](void* p) noexcept { delete[] (uint8_t*)p; });
+        return nb::ndarray<nb::numpy, uint8_t, nb::ndim<3>>(
+            out, {(size_t)height, (size_t)width, (size_t)c}, owner);
+      },
+      "image"_a, "width"_a, "height"_a,
+      "PIL.Image.resize((width, height), BICUBIC) of an 8-bit image, bit for bit, without "
+      "Pillow: how PaddleOCR-VL's processor resizes. Exposed so the equivalence can be "
+      "checked against PIL.");
+  m.def(
+      "smart_resize",
+      [](int height, int width, int min_pixels, int max_pixels, int factor) {
+        int h = 0, w = 0;
+        bllm::navit_detail::smartResize(height, width, min_pixels, max_pixels, factor, h, w);
+        return std::make_pair(h, w);
+      },
+      "height"_a, "width"_a, "min_pixels"_a = 112896, "max_pixels"_a = 1003520, "factor"_a = 28,
+      "(height, width) HF's PaddleOCR-VL smart_resize gives an image: both multiples of "
+      "`factor`, the area within [min_pixels, max_pixels], the aspect ratio kept.");
 
   nb::class_<bllm::NativeSamplingParams>(m, "SamplingParams")
       .def(nb::init<>())
@@ -563,6 +593,49 @@ NB_MODULE(_bllm_native, m) {
            "BPU queue priority 0..255 for the text + vision + audio graphs.")
       .def_prop_ro("vision_tokens", &bllm::NativeVlm::vision_tokens)
       .def_prop_ro("vision_image_size", &bllm::NativeVlm::vision_image_size)
+      .def_prop_ro("last_image_grid", &bllm::NativeVlm::last_image_grid,
+                   "NaViT tower (PaddleOCR-VL): (rows, cols) of decoder tokens the last image "
+                   "took; (0, 0) for a fixed-size tower.")
+      .def_prop_ro("last_image_bucket", &bllm::NativeVlm::last_image_bucket,
+                   "NaViT tower: the patch-count bucket the last image ran in; 0 otherwise.")
+      .def(
+          "chat_rows",
+          [](bllm::NativeVlm& vlm, const std::string& text,
+             nb::ndarray<const float, nb::ndim<2>, nb::c_contig, nb::device::cpu> rows, int rows_h,
+             int rows_w, int max_new) {
+            if ((size_t)rows_h * rows_w != rows.shape(0))
+              throw std::runtime_error("[bllm] rows must hold rows_h * rows_w image tokens");
+            nb::gil_scoped_release nogil;
+            return vlm.chat_rows(text, rows.data(), rows_h, rows_w, max_new);
+          },
+          "text"_a, "rows"_a, "rows_h"_a, "rows_w"_a, "max_new"_a = 256,
+          "One turn whose image is given as decoder rows ([rows_h*rows_w, hidden], raster order) "
+          "instead of pixels — e.g. a float reference's image features, to measure the decoder "
+          "apart from the vision tower.")
+      .def(
+          "encode_image",
+          [](bllm::NativeVlm& vlm, nb::handle h) {
+            bllm::OwnedImage owned;
+            bllm::ImageRGB im;
+            if (nb::isinstance<nb::str>(h)) {
+              owned = bllm::loadImageRGB(nb::cast<std::string>(h));
+              im = {owned.rgb.data(), owned.width, owned.height};
+            } else {
+              RgbArray a = nb::cast<RgbArray>(h);
+              if (a.shape(2) != 3) throw std::runtime_error("[bllm] image array must be HxWx3 uint8");
+              im = {a.data(), (int)a.shape(1), (int)a.shape(0)};
+            }
+            std::vector<float> rows = vlm.encode_image(im);
+            const auto grid = vlm.last_image_grid();
+            const size_t n = (size_t)grid.first * grid.second, H = rows.size() / std::max<size_t>(n, 1);
+            float* out = new float[rows.size()];
+            std::memcpy(out, rows.data(), rows.size() * sizeof(float));
+            nb::capsule owner(out, [](void* p) noexcept { delete[] (float*)p; });
+            return nb::ndarray<nb::numpy, float>(out, {n, H}, owner);
+          },
+          "image"_a,
+          "NaViT tower (PaddleOCR-VL) only: one image's decoder rows, [rows*cols, hidden], "
+          "without touching the conversation.")
       .def_prop_ro("has_audio", &bllm::NativeVlm::has_audio)
       .def_prop_ro("last_decode_tps", &bllm::NativeVlm::last_decode_tps)
       .def_prop_ro("last_ntok", &bllm::NativeVlm::last_ntok,

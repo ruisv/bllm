@@ -11,7 +11,7 @@
 namespace bllm {
 
 struct ChatConfig {
-  std::string format = "chatml";                 // "chatml" | "phi" | "none" (raw completion)
+  std::string format = "chatml";                 // "chatml" | "phi" | "ernie" | "none" (raw completion)
   int im_start = -1, im_end = -1;                // ChatML special-token ids
   int bos = -1;                                  // BOS id prepended once (e.g. InternLM2 <s>=1); -1 = none
   // Phi-style role markers (format=="phi"): each turn is `<role>content<end>`, no role
@@ -50,6 +50,12 @@ struct VisionCfg {
   // >0: the tower's rows come out in window-attention order, `window` merged tokens a side
   // (an official Qwen2.5-VL export: 4), and are put back in raster order.
   int window = 0;
+  // "fixed" — one square resolution (Qwen); "navit" — the image keeps its aspect ratio and
+  // the tower runs in patch-count buckets (PaddleOCR-VL, native_navit.h), which also needs
+  // HF's smart_resize bounds and the learned position-embedding table.
+  std::string kind = "fixed";
+  int min_pixels = 112896, max_pixels = 1003520;
+  std::string pos_table;                         // resolved path ([side*side, hidden] f32)
 };
 
 // π0.5 (openpi VLA). Three graphs rather than one, and a handful of constants

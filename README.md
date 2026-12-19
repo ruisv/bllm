@@ -263,6 +263,14 @@ hf download ruisv/bllm-qwen3.5-2b --include "s100p/ctx512/*" --local-dir bllm-qw
 **6.7 GiB**（ctx4k），加载也更快，输出与原来逐字节相同。已经下载过的，重新 `hf download` 一次，再删掉旧的
 `model_prefill.hbm`；老版本 bllm 也能加载新包。
 
+**PaddleOCR-VL-1.8**（文档识别，RDK S100P，需要 bllm ≥ 0.13，见 [PaddleOCR-VL](#paddleocr-vl文档识别)）：
+
+**📦 [ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8)**
+
+```bash
+hf download ruisv/bllm-paddleocr-vl-1.8 --include "s100p/ctx4k/*" --local-dir bllm-paddleocr-vl-1.8
+```
+
 转换方法论、验收协议、被拒绝的构建版本见
 [bllm-model-zoo](https://github.com/ruisv/bllm-model-zoo)。
 
@@ -382,8 +390,8 @@ XML），模型发起的调用以 OpenAI `tool_calls` 返回（`finish_reason: "
 
 ## 多模态
 
-三条路：**官方 LLM 2.0 的 Qwen3-VL / Qwen2.5-VL**（解压即用），官方 Qwen2.5-Omni（文/图/音/视频），
-以及 **Qwen3.5 图文**（我们自己编的视觉塔）。
+四条路：**官方 LLM 2.0 的 Qwen3-VL / Qwen2.5-VL**（解压即用），官方 Qwen2.5-Omni（文/图/音/视频），
+**Qwen3.5 图文**（我们自己编的视觉塔），以及做文档识别的 **PaddleOCR-VL**（同样是我们自己编的）。
 
 ### 官方 Qwen3-VL / Qwen2.5-VL
 
@@ -496,6 +504,49 @@ KV 窗口**就是**上下文，也是硬约束（`vlm.context_left` 跟踪剩余
 
 完整部署步骤（dense 模型、ION 设置、官方包结构）见
 [`docs/MODELS.zh.md`](docs/MODELS.zh.md)，更多用法见 [API 文档](docs/API.zh.md)。
+
+### PaddleOCR-VL（文档识别）
+
+[PaddleOCR-VL-1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8) 是 PaddleOCR-VL 文档解析里那个
+0.9B 的识别模型：逐个版面元素识别文字、表格、公式、图表。两半都在 BPU 上——SigLIP-400M 视觉塔和
+ERNIE-4.5-0.3B 解码器——成品是现成的模型目录（[下载](#2-拿一个模型一分钟)）：
+
+```python
+ocr = bllm.load("bllm-paddleocr-vl-1.8/s100p/ctx4k")
+print(ocr.chat("OCR:", images=["line.png"]))                                  # 文字
+print(ocr.chat("Table Recognition:", images=["table.png"], max_new=2048))    # 表格（OTSL）
+print(ocr.chat("Formula Recognition:", images=["eq.png"]))                   # 公式（LaTeX）
+```
+
+提示词就是模型自己的任务名：`OCR:`、`Table Recognition:`、`Formula Recognition:`、`Chart Recognition:`。
+每次识别一个版面元素（一段文字、一张表、一个公式），也就是 PaddleOCR 流水线做完版面检测后喂给它的
+样子；它不是整页解析器。
+
+**每张图都保持原有宽高比。**一行文字高 30 像素、宽 600 像素，像 Qwen 的视觉塔那样压成正方形就毁了。
+图片按 HF 处理器的做法缩放（`smart_resize`、Pillow 双三次插值，两者都用 C++ 重写并逐位核对过），
+视觉塔按图片自己的网格跑，补齐到编译时的 1024 个 patch。更大的图缩小到放得下（约 20 万像素，模型默认
+上限是 100 万）；在下面的评测集上，这对文字和公式相对真值没有可测出的影响。
+
+S100P 实测，OmniDocBench 中 145 个不参与校准的版面元素（文字 80、公式 40、表格 25），贪心解码：
+
+| | 文字 | 公式 | 表格 |
+|---|---|---|---|
+| 相对真值的 NED，本构建 / 浮点模型 | 0.059 / 0.054 | 0.175 / 0.178 | — |
+| 与浮点模型回答完全相同 | 81% | 73% | 56% |
+| 相对浮点模型回答的 NED | 0.014 | 0.035 | 0.009 |
+
+（浮点模型用同样的图片上限跑。表格输出为 OTSL，只与浮点模型比。）145 个元素上 bpurt 与 libdnn 的
+回答完全相同。速度（3 轮取最好）：
+
+| 元素 | 图像 token | 视觉塔 | 首字 | 解码 |
+|---|---|---|---|---|
+| 一行文字 | 3 × 58 | 576 ms | 0.73 s | 62 tok/s |
+| 一段文字 | 11 × 23 | 585 ms | 0.90 s | 66 tok/s |
+| 公式 | 4 × 42 | 574 ms | 0.73 s | 65 tok/s |
+| 表格 | 9 × 26 | 593 ms | 0.75 s | 66 tok/s |
+
+加载后占 BPU 内存 4.0 GiB（bpurt；libdnn 4.1 GiB）。视觉塔每张图耗时相同（总是按编译尺寸跑），
+是首字延迟的大头；内存里 3.2 GiB 是视觉塔。
 
 ## 语音：说给 Qwen3.5 听
 
@@ -670,6 +721,7 @@ decode 几乎全在 BPU 上，三者相同。S600 上 Qwen3.5-4B 的 prefill 每
 
 - **Qwen3.5-0.8B / 2B / 4B**（混合 SSM，100% 落 BPU int8；官方 2.0 只发了 S600 版）
 - **GLM-Edge** · **Phi-4-mini**（int8，早于官方 2.0 的 w8 包）
+- **PaddleOCR-VL-1.8**（文档识别：文字、表格、公式；视觉塔和解码器都在 BPU 上，S100P）
 
 模型转换（`.hbm` 如何产出）是离线流程，不在本仓范围；本仓消费成品 `.hbm` + tokenizer 配置。
 预编译好的模型包见[快速上手](#快速上手)。
@@ -680,7 +732,7 @@ decode 几乎全在 BPU 上，三者相同。S600 上 Qwen3.5-4B 的 prefill 每
   和视觉共用同一 BPU 驱动），bpurt 拒绝的文件由通用 hbDNN / hbUCP 跑。
 - **稠密 + 混合架构**：Qwen2.5 / DeepSeek-R1-Distill / InternLM2 / GLM-Edge / Phi-4-mini 等稠密文本模型，
   以及 **Qwen3.5 混合 Gated-DeltaNet/SSM**（严格 100% 落 BPU）。
-- **多模态**：Qwen2.5-Omni 的 文本 + 图像 + 音频 + 视频，以及 **Qwen3.5 图文**（自编视觉塔）；支持文件路径或原始数组（相机/麦克风零拷贝）。
+- **多模态**：Qwen2.5-Omni 的 文本 + 图像 + 音频 + 视频，**Qwen3.5 图文**（自编视觉塔），以及 **PaddleOCR-VL** 文档识别（每张图按自己的宽高比）；支持文件路径或原始数组（相机/麦克风零拷贝）。
 - **语音识别**：官方 Qwen3-ASR 包——强制或自动识别语言、长录音在安静处切段、流式输出，
   服务端提供 OpenAI 兼容的 `/v1/audio/transcriptions`。
 - **一行式会话**：`bllm.load(...)` / `NativeSession`，内置 C++ tokenizer、ChatML 模板、流式、多轮、采样。

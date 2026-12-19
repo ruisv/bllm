@@ -55,6 +55,13 @@ ModelConfig loadModelConfig(const std::string& dir) {
     c.vision.temporal = v.value("temporal", c.vision.temporal);
     c.vision.resize = v.value("resize", c.vision.resize);
     c.vision.window = v.value("window", c.vision.window);
+    c.vision.kind = v.value("kind", c.vision.kind);
+    c.vision.min_pixels = v.value("min_pixels", c.vision.min_pixels);
+    c.vision.max_pixels = v.value("max_pixels", c.vision.max_pixels);
+    c.vision.pos_table = resolve(dir, v.value("pos_table", ""));
+    if (c.vision.kind != "fixed" && c.vision.kind != "navit")
+      throw std::runtime_error("[bllm] vision.kind must be \"fixed\" or \"navit\", got \"" +
+                               c.vision.kind + "\"");
     if (c.vision.resize != "pil" && c.vision.resize != "cv_cubic")
       throw std::runtime_error("[bllm] vision.resize must be \"pil\" or \"cv_cubic\", got \"" +
                                c.vision.resize + "\"");

@@ -294,6 +294,15 @@ instead of 2.5 (0.8B), **3.6** instead of 5.4 (2B) and **6.7** instead of 10.7 (
 loads faster; the output is byte-identical. If you have a package already, `hf download` it again
 and delete the old `model_prefill.hbm`. An older bllm loads the new packages too.
 
+**PaddleOCR-VL-1.8** (document recognition, RDK S100P, needs bllm ≥ 0.13; see
+[PaddleOCR-VL](#paddleocr-vl-document-recognition)):
+
+**📦 [ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8)**
+
+```bash
+hf download ruisv/bllm-paddleocr-vl-1.8 --include "s100p/ctx4k/*" --local-dir bllm-paddleocr-vl-1.8
+```
+
 Conversion methodology, acceptance protocol, and every rejected build are in
 [bllm-model-zoo](https://github.com/ruisv/bllm-model-zoo).
 
@@ -423,9 +432,9 @@ sent to a model without a family get a 400 instead of being silently ignored.
 
 ## Multimodal
 
-Three routes: **the official LLM 2.0 Qwen3-VL / Qwen2.5-VL** (as unzipped), the official
-Qwen2.5-Omni (text/image/audio/video), and **Qwen3.5 image+text** with a vision tower we
-compiled ourselves.
+Four routes: **the official LLM 2.0 Qwen3-VL / Qwen2.5-VL** (as unzipped), the official
+Qwen2.5-Omni (text/image/audio/video), **Qwen3.5 image+text** with a vision tower we
+compiled ourselves, and **PaddleOCR-VL** for document recognition, also our own build.
 
 ### Official Qwen3-VL / Qwen2.5-VL
 
@@ -549,6 +558,54 @@ an x86 host with `leap_llm` — outside this repo, and the official release ship
 
 Full deployment steps are in [`docs/MODELS.en.md`](docs/MODELS.en.md); see the
 [API docs](docs/API.en.md) for more.
+
+### PaddleOCR-VL (document recognition)
+
+[PaddleOCR-VL-1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8), the 0.9B recognizer of
+the PaddleOCR-VL document parser: text, tables, formulas and charts, element by element. Both
+halves are on the BPU — the SigLIP-400M vision tower and the ERNIE-4.5-0.3B decoder — and the
+package is a ready model directory ([download](#2-get-a-model-one-minute)):
+
+```python
+ocr = bllm.load("bllm-paddleocr-vl-1.8/s100p/ctx4k")
+print(ocr.chat("OCR:", images=["line.png"]))                    # text
+print(ocr.chat("Table Recognition:", images=["table.png"], max_new=2048))   # OTSL table
+print(ocr.chat("Formula Recognition:", images=["eq.png"]))      # LaTeX
+```
+
+The prompts are the model's own task names: `OCR:`, `Table Recognition:`, `Formula
+Recognition:`, `Chart Recognition:`. It reads one layout element per call — a paragraph, a
+table, a formula — the way PaddleOCR's pipeline feeds it after layout detection; it is not a
+whole-page parser.
+
+**Every image keeps its aspect ratio.** A text line is 30 pixels tall and 600 wide; squashing it
+into a square, as the Qwen towers do, would wreck it. The image is resized exactly as HF's
+processor does (`smart_resize`, Pillow's bicubic — both re-implemented and checked bit for bit)
+and the tower runs at the image's own grid, padded to the 1024 patches it is compiled for. A
+larger image is scaled down to fit (about 200 k pixels instead of the model's 1.0 M); on the
+evaluation set below that changed nothing measurable against ground truth for text and formulas.
+
+S100P, measured on 145 held-out OmniDocBench elements (80 text, 40 formulas, 25 tables), greedy:
+
+| | text | formulas | tables |
+|---|---|---|---|
+| NED against ground truth, this build / float model | 0.059 / 0.054 | 0.175 / 0.178 | — |
+| replies identical to the float model's | 81% | 73% | 56% |
+| NED against the float model's reply | 0.014 | 0.035 | 0.009 |
+
+(Float model run with the same image cap. Tables come out in OTSL and are compared with the
+float model only.) bpurt and libdnn give identical replies on all 145. Speed, min of 3 rounds:
+
+| element | image tokens | vision tower | first token | decode |
+|---|---|---|---|---|
+| text line | 3 × 58 | 576 ms | 0.73 s | 62 tok/s |
+| paragraph | 11 × 23 | 585 ms | 0.90 s | 66 tok/s |
+| formula | 4 × 42 | 574 ms | 0.73 s | 65 tok/s |
+| table | 9 × 26 | 593 ms | 0.75 s | 66 tok/s |
+
+BPU memory with the model loaded: 4.0 GiB (bpurt; 4.1 GiB on libdnn). The vision tower takes
+the same time for every image (it always runs at its compiled size) and is most of the first
+token; the tower is 3.2 GiB of the memory.
 
 ## Speech: talk to Qwen3.5
 
@@ -755,6 +812,7 @@ offline and validated on the board):
 
 - **Qwen3.5-0.8B / 2B / 4B** (hybrid SSM, strict 100% on-BPU int8; the official 2.0 one is S600-only)
 - **GLM-Edge** · **Phi-4-mini** (int8, predating the official 2.0 w8 package)
+- **PaddleOCR-VL-1.8** (document recognition: text, tables, formulas; vision tower and decoder on the BPU, S100P)
 
 Model conversion (how a `.hbm` is produced) is an offline process, out of scope here; this
 repo consumes a finished `.hbm` + tokenizer config. Prebuilt packages: see
@@ -767,8 +825,9 @@ repo consumes a finished `.hbm` + tokenizer config. Prebuilt packages: see
   file bpurt refuses.
 - **Dense + hybrid** — Qwen2.5 / DeepSeek-R1-Distill / InternLM2 / GLM-Edge / Phi-4-mini
   dense text models, plus **Qwen3.5 hybrid Gated-DeltaNet/SSM** (strict 100% on the BPU).
-- **Multimodal** — Qwen2.5-Omni text + image + audio + video, and **Qwen3.5 image+text**
-  (self-built vision tower), from file paths or raw arrays (zero-copy camera/microphone).
+- **Multimodal** — Qwen2.5-Omni text + image + audio + video, **Qwen3.5 image+text**
+  (self-built vision tower) and **PaddleOCR-VL** document recognition (every image at its own
+  aspect ratio), from file paths or raw arrays (zero-copy camera/microphone).
 - **Speech recognition** — the official Qwen3-ASR packages: language forced or detected, long
   recordings cut at quiet points, streaming, and an OpenAI-compatible
   `/v1/audio/transcriptions` on the server.

@@ -313,3 +313,31 @@ repo's runtime path, and the official release ships no alternative.
 4. **Tokenizer format is not a constraint.** The native runtime reads modern `tokenizers` 0.20+
    `tokenizer.json` (pair-format merges + `ignore_merges`) as-is. The old requirement to
    downgrade one to 0.19.1 was a libxlm limitation and no longer applies.
+
+## 8. PaddleOCR-VL: a downloaded package, one layout element per call
+
+[ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8) is a ready model
+directory (RDK S100P, ION `balanced`):
+
+```bash
+hf download ruisv/bllm-paddleocr-vl-1.8 --include "s100p/ctx4k/*" --local-dir bllm-paddleocr-vl-1.8
+sudo bllm-bpu-mem bllm-paddleocr-vl-1.8/s100p/ctx4k --load      # 4.0 GiB on bpurt
+```
+
+```python
+ocr = bllm.load("bllm-paddleocr-vl-1.8/s100p/ctx4k")
+ocr.chat("OCR:", images=["paragraph.png"], max_new=1024)
+ocr.reset(); ocr.chat("Table Recognition:", images=["table.png"], max_new=2048)
+```
+
+- **One element per call.** The model recognises a crop — a paragraph, a table, a formula, a
+  chart — with the task as the prompt (`OCR:`, `Table Recognition:`, `Formula Recognition:`,
+  `Chart Recognition:`). A whole page needs a layout detector in front, as in PaddleOCR's own
+  pipeline. `reset()` between crops: each is its own conversation.
+- **The image keeps its aspect ratio** (HF's `smart_resize` and Pillow's bicubic, both exact),
+  padded into the tower's 1024-patch size; a larger crop is scaled down to about 200 k pixels.
+  `last_image_grid` says how many decoder tokens it took.
+- **The tower costs about 0.58 s per image whatever its size**, since it always runs at its
+  compiled size; decode is ~65 tok/s, so a long table is mostly decode time.
+- Tables come out in OTSL (`<fcel>`, `<lcel>`, `<ucel>`, `<xcel>`, `<ecel>`, `<nl>`), formulas in
+  LaTeX, as from the original model.

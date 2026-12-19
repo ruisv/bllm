@@ -213,7 +213,7 @@ for piece in sess.stream_decode(256):
 A working implementation lives in `docker/serving/` (`cache.py` for the cache,
 `engine.py` for the single-worker engine).
 
-## `bllm.NativeVlmSession` — multimodal (Qwen2.5-Omni / Qwen3.5 image+text / official Qwen3-VL, Qwen2.5-VL)
+## `bllm.NativeVlmSession` — multimodal (Qwen2.5-Omni / Qwen3.5 image+text / official Qwen3-VL, Qwen2.5-VL / PaddleOCR-VL)
 
 ```python
 vlm = bllm.NativeVlmSession(model_dir)        # or bllm.load(...) on anything with a vision tower
@@ -227,6 +227,7 @@ these use this class:
 | `arch="omni"` (Qwen2.5-Omni) | dense KV, two graphs | image / audio / video | 448px → 256 |
 | `arch="hybrid"` + `visual` (Qwen3.5) | Gated-DeltaNet, one graph | **images only** | 448px → 196 |
 | official LLM 2.0 image package (Qwen3-VL / Qwen2.5-VL) | dense KV, two graphs (RoPE inside the graph) | **images only** | 448px → 196 / 256 |
+| `arch="omni"` + `vision.kind="navit"` (PaddleOCR-VL) | dense KV, two graphs | **images only** | the image's own aspect ratio: 144–512 |
 
 An official LLM 2.0 image package stretches the image to 448×448 (as the official runtime
 does; the aspect ratio is not kept), and image paths are decoded with Pillow when it is
@@ -243,9 +244,19 @@ Multimodality is a property of the **package**, not of the decoder family: the s
 > `videos=` / `stream_begin(fps>0)` to a hybrid package **raises a clear error** rather than
 > quietly encoding it the Omni way into an answer that reads fluently and has the order wrong.
 
+**PaddleOCR-VL keeps each image's aspect ratio.** The image is resized as HF's
+`PaddleOCRVLImageProcessor` does (`smart_resize` to multiples of 28 between `vision.min_pixels`
+and `vision.max_pixels`, Pillow's 8-bit bicubic — both bit for bit), and the tower runs at that
+grid, padded into the smallest patch-count bucket the package carries. A text line stays a line:
+`vision_tokens` and `vision_image_size` are 0 for such a tower, and `last_image_grid` reports what
+the last image took. The prompt is the task: `"OCR:"`, `"Table Recognition:"`, `"Formula
+Recognition:"`, `"Chart Recognition:"`.
+
 **Properties**: `name`, `vision_tokens`, `vision_image_size`, `has_audio`, `last_decode_tps`,
 `last_ttft_ms` (first-token latency, includes media encode), `last_ntok` (tokens the last turn generated), `streaming`, `tokens_used`,
-`context_left` (KV-window budget remaining).
+`context_left` (KV-window budget remaining), `last_image_grid` (PaddleOCR-VL: `(rows, cols)` of
+decoder tokens the last image took), `last_image_bucket` (PaddleOCR-VL: the patch-count bucket it
+ran in).
 
 **Offline Q&A** (media as file paths or raw arrays: `HxWx3` uint8 frames / 16 kHz mono float PCM):
 
@@ -255,6 +266,8 @@ Multimodality is a property of the **package**, not of the decoder family: the s
 | `stream_chat(text, images=(), audios=(), videos=(), max_new=256, stop=None) -> Iterator[str]` | Streaming form. |
 | `append_turn(text, images=(), reply="")` | Replay a turn whose reply is **already known** — prefill only, no decode. For a caller that needs to replay conversation history without regenerating it (an HTTP server handed the client's full resent history, most of which it just generated itself — see the image+text section of `docker/USAGE.en.md`). Leaves context exactly where a real `chat()` call would have. |
 | `encode(text) -> list[int]` | Plain tokenizer encode (no ChatML wrapping) — a token count for usage accounting, not a way to feed text. |
+| `encode_image(image) -> np.ndarray` | PaddleOCR-VL: one image's decoder rows, `[rows*cols, hidden]` float32, raster order (`last_image_grid` gives rows, cols); the conversation is untouched. |
+| `chat_rows(text, rows, rows_h, rows_w, max_new=256) -> str` | PaddleOCR-VL: a turn whose image is given as decoder rows instead of pixels — e.g. a float reference's image features, to measure the decoder apart from the tower. |
 | `set_sampling(...)` / `set_stop(...)` / `set_bpu_priority(...)` / `reset()` | Same as `NativeSession`. |
 
 **Live input** (encode as it arrives):

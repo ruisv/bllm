@@ -279,3 +279,27 @@ KV 窗口**就是**上下文：越界会抛异常而不是静默丢弃，因为�
    ChatML / Phi 轮次；SDK 里的 `.jinja` 是给旧 OE-LLM 运行时用的，这里会被忽略。
 4. **tokenizer 格式不是约束。** 原生运行时直接读现代 `tokenizers` 0.20+ 的 `tokenizer.json`
    （pair-format merges + `ignore_merges`）。过去那条"必须降级到 0.19.1"是 libxlm 的限制，已不适用。
+
+## 八、PaddleOCR-VL：下载即用，每次识别一个版面元素
+
+[ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8) 是现成的模型目录
+（RDK S100P，ION `balanced`）：
+
+```bash
+hf download ruisv/bllm-paddleocr-vl-1.8 --include "s100p/ctx4k/*" --local-dir bllm-paddleocr-vl-1.8
+sudo bllm-bpu-mem bllm-paddleocr-vl-1.8/s100p/ctx4k --load      # bpurt 上 4.0 GiB
+```
+
+```python
+ocr = bllm.load("bllm-paddleocr-vl-1.8/s100p/ctx4k")
+ocr.chat("OCR:", images=["paragraph.png"], max_new=1024)
+ocr.reset(); ocr.chat("Table Recognition:", images=["table.png"], max_new=2048)
+```
+
+- **每次一个元素。**模型识别的是一块裁图——一段文字、一张表、一个公式、一个图表——任务写在提示词里
+  （`OCR:`、`Table Recognition:`、`Formula Recognition:`、`Chart Recognition:`）。整页要在前面接版面检测，
+  和 PaddleOCR 自己的流水线一样。裁图之间 `reset()`：每块是一段独立的对话。
+- **图片保持宽高比**（HF 的 `smart_resize` 和 Pillow 双三次插值，都逐位一致），补齐到视觉塔的 1024 patch；
+  更大的裁图缩小到约 20 万像素。`last_image_grid` 报告它占了多少解码器 token。
+- **视觉塔每张图约 0.58 s，与图大小无关**，因为总是按编译尺寸跑；解码约 65 tok/s，所以长表格的时间主要在解码。
+- 表格输出为 OTSL（`<fcel>`、`<lcel>`、`<ucel>`、`<xcel>`、`<ecel>`、`<nl>`），公式为 LaTeX，与原模型一致。

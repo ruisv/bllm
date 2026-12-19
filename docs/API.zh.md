@@ -196,7 +196,7 @@ for piece in sess.stream_decode(256):
 
 现成实现见 `docker/serving/`（`cache.py` 的前缀缓存 + `engine.py` 的单 worker 线程）。
 
-## `bllm.NativeVlmSession` — 多模态（Qwen2.5-Omni / Qwen3.5 图文 / 官方 Qwen3-VL、Qwen2.5-VL）
+## `bllm.NativeVlmSession` — 多模态（Qwen2.5-Omni / Qwen3.5 图文 / 官方 Qwen3-VL、Qwen2.5-VL / PaddleOCR-VL）
 
 ```python
 vlm = bllm.NativeVlmSession(model_dir)        # 或 bllm.load(...)
@@ -209,6 +209,7 @@ vlm = bllm.NativeVlmSession(model_dir)        # 或 bllm.load(...)
 | `arch="omni"`（Qwen2.5-Omni） | dense KV 双图 | 图 / 音 / 视频 | 448px → 256 |
 | `arch="hybrid"` + `visual`（Qwen3.5） | Gated-DeltaNet 单图 | **仅图** | 448px → 196 |
 | 官方 LLM 2.0 图文包（Qwen3-VL / Qwen2.5-VL） | dense KV 双图（RoPE 在图内） | **仅图** | 448px → 196 / 256 |
+| `arch="omni"` + `vision.kind="navit"`（PaddleOCR-VL） | dense KV 双图 | **仅图** | 按图片自己的宽高比：144–512 |
 
 官方图文包的图片直接拉伸到 448×448（与官方运行时一致，不保持宽高比）；图片路径用 Pillow 解码
 （装了的话），送进 BPU 的输入与官方运行时逐字节相同。
@@ -222,8 +223,15 @@ vlm = bllm.NativeVlmSession(model_dir)        # 或 bllm.load(...)
 > 是另一套位置分配。对 hybrid 包传 `videos=`/`stream_begin(fps>0)` 会**明确报错**，
 > 而不是悄悄按 Omni 那套编出一个看着通顺、其实顺序错乱的答案。
 
+**PaddleOCR-VL 保持每张图的宽高比。**图片按 HF `PaddleOCRVLImageProcessor` 的做法缩放
+（`smart_resize` 到 28 的倍数、面积在 `vision.min_pixels` 与 `vision.max_pixels` 之间，Pillow 8 位双三次插值，
+两者都逐位一致），视觉塔按这个网格跑，补齐到包里最小的那个 patch 数分档。一行文字还是一行：这种塔的
+`vision_tokens`、`vision_image_size` 为 0，`last_image_grid` 报告上一张图占了多少。提示词就是任务：
+`"OCR:"`、`"Table Recognition:"`、`"Formula Recognition:"`、`"Chart Recognition:"`。
+
 **属性**：`name`、`vision_tokens`、`vision_image_size`、`has_audio`、`last_decode_tps`、
-`last_ttft_ms`（首字延迟，含媒体编码）、`last_ntok`（上一轮实际生成的 token 数）、`streaming`、`tokens_used`、`context_left`（KV 窗口剩余额度）。
+`last_ttft_ms`（首字延迟，含媒体编码）、`last_ntok`（上一轮实际生成的 token 数）、`streaming`、`tokens_used`、`context_left`（KV 窗口剩余额度）、
+`last_image_grid`（PaddleOCR-VL：上一张图占的解码器 token 行列数 `(rows, cols)`）、`last_image_bucket`（PaddleOCR-VL：它跑在哪个 patch 数分档）。
 
 **离线问答**（媒体传文件路径或原始数组：`HxWx3` uint8 帧 / 16 kHz 单声道 float PCM）：
 
@@ -233,6 +241,8 @@ vlm = bllm.NativeVlmSession(model_dir)        # 或 bllm.load(...)
 | `stream_chat(text, images=(), audios=(), videos=(), max_new=256, stop=None) -> Iterator[str]` | 流式版本。 |
 | `append_turn(text, images=(), reply="")` | 回放一轮**已经知道回复**的历史——只做 prefill，不解码。给需要"重放对话历史但不重新生成"的调用方用（比如 HTTP 服务端收到客户端重发的完整历史，其中大部分轮次它自己刚生成过，见 `docker/USAGE.zh.md` 图文一节）。留给下一轮的上下文与真的 `chat()` 过一遍完全一样。 |
 | `encode(text) -> list[int]` | 纯 tokenizer 编码（不套 ChatML），只用于统计 token 数，不会真的喂进上下文。 |
+| `encode_image(image) -> np.ndarray` | PaddleOCR-VL：一张图的解码器行，`[rows*cols, hidden]` float32，行优先（行列数见 `last_image_grid`）；不动对话。 |
+| `chat_rows(text, rows, rows_h, rows_w, max_new=256) -> str` | PaddleOCR-VL：图片以解码器行而不是像素给出的一轮——比如浮点参考的图像特征，用来单独测解码器、排除视觉塔。 |
 | `set_sampling(...)` / `set_stop(...)` / `set_bpu_priority(...)` / `reset()` | 同 `NativeSession`。 |
 
 **实时输入**（边采集边编码）：

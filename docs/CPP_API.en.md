@@ -359,6 +359,9 @@ struct VideoClip { std::vector<ImageRGB> frames; double fps = 2.0; AudioPCM audi
 | `int vision_tokens() const` | Tokens per frame-pair / per image. |
 | `int vision_image_size() const` | The square side this tower was compiled for — sample frames at it to avoid resizing twice. |
 | `bool has_audio() const` | Whether this package carries an audio tower. |
+| `std::pair<int,int> last_image_grid() const` · `int last_image_bucket() const` | PaddleOCR-VL (`vision.kind = "navit"`): the `(rows, cols)` of decoder tokens the last image took, and the patch-count bucket its tower ran in. `(0, 0)` / `0` for a fixed-size tower. |
+| `std::vector<float> encode_image(const ImageRGB&)` | PaddleOCR-VL: one image's decoder rows (`rows*cols × hidden`, raster order) without touching the conversation. |
+| `std::string chat_rows(text, rows, rows_h, rows_w, max_new=256, on_text={})` | PaddleOCR-VL: a turn whose image is given as decoder rows instead of pixels — the seam that measures the decoder apart from the tower. |
 | `double last_ttft_ms() const` | Last turn's first-token latency, **including the media encode**. |
 | `double last_decode_tps() const` · `int context_left() const` · `int tokens_used() const` | As on `NativeLlm`. |
 | `set_sampling(...)` / `set_stop(...)` / `set_bpu_priority(...)` / `reset()` | Same meaning as on `NativeLlm`; `set_bpu_priority` covers the text, vision and audio graphs alike. |
@@ -366,6 +369,14 @@ struct VideoClip { std::vector<ImageRGB> frames; double fps = 2.0; AudioPCM audi
 
 Construction checks that the vision and text hidden sizes agree, and throws if
 they do not — a mismatch there is a silent garbage splice.
+
+**PaddleOCR-VL** (`chat.format = "ernie"`, `vision.kind = "navit"`) runs through the same class
+with two differences. The turn is PaddleOCR-VL's own template (`<|begin_of_sentence|>User: `,
+the image between `<|IMAGE_START|>` and `<|IMAGE_END|>`, the text, `\nAssistant:\n`; a reply
+closes with `</s>`). And the vision tower is a `NavitTower` (`bllm/native_navit.h`): the image
+keeps its aspect ratio (HF's `smart_resize`, Pillow's bicubic), the tower runs at that grid
+padded into a patch-count bucket, and the rows take mrope positions `(t, t+row, t+col)` over a
+`rows × cols` grid, the next text token at `t + max(rows, cols)` as HF's `get_rope_index` puts it.
 
 ### Live streaming
 

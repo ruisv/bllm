@@ -24,6 +24,7 @@
 #include "bllm/native_audio.h"
 #include "bllm/native_embed.h"
 #include "bllm/native_engine.h"
+#include "bllm/native_navit.h"
 #include "bllm/native_vision.h"
 #include "bllm/text_engine.h"
 #include "bllm/stop_match.h"
@@ -88,33 +89,49 @@ class NativeVlm {
       throw std::runtime_error("[bllm] NativeVlm needs arch \"omni\", \"hybrid\" or \"dense\", "
                                "got \"" + cfg_.arch + "\"");
 
-    VisionSpec vs;
-    vs.patch = cfg_.vision.patch;
-    vs.merge = cfg_.vision.merge;
-    vs.temporal = cfg_.vision.temporal;
-    vs.resize = cfg_.vision.resize == "cv_cubic" ? ResizeKind::CvCubic : ResizeKind::PilBicubic;
-    vs.out_window = cfg_.vision.window;
-    for (int i = 0; i < 3; ++i) { vs.mean[i] = cfg_.vision.mean[i]; vs.std[i] = cfg_.vision.std[i]; }
-    vision_ = std::make_unique<VisionTower>(cfg_.visual, "visual", vs);
-    // DeepStack maps out of the tower must land in as many prefill inputs; a tower that
-    // emits them for a decoder that cannot take them would silently drop the image detail.
-    if (vision_->deepstack() != text_->prefill_extras())
-      throw std::runtime_error("[bllm] the vision tower returns " +
-                               std::to_string(vision_->deepstack()) + " DeepStack maps but the "
-                               "text prefill graph takes " +
-                               std::to_string(text_->prefill_extras()));
-    {                                    // int16 tower -> int16 decoder: requantise directly
-      float es = 0.0f;
-      std::vector<float> xs;
-      if (text_->input_scales(es, xs)) vision_->set_target_scales(es, xs);
-    }
+    // PaddleOCR-VL: a NaViT tower that keeps each image's aspect ratio (native_navit.h).
+    if (cfg_.vision.kind == "navit") {
+      NavitSpec ns;
+      ns.patch = cfg_.vision.patch;
+      ns.merge = cfg_.vision.merge;
+      for (int i = 0; i < 3; ++i) { ns.mean[i] = cfg_.vision.mean[i]; ns.std[i] = cfg_.vision.std[i]; }
+      ns.min_pixels = cfg_.vision.min_pixels;
+      ns.max_pixels = cfg_.vision.max_pixels;
+      ns.pos_table = cfg_.vision.pos_table;
+      navit_ = std::make_unique<NavitTower>(cfg_.visual, ns);
+      if (navit_->hidden() != text_->hidden())
+        throw std::runtime_error("[bllm] vision/text hidden size mismatch: " +
+                                 std::to_string(navit_->hidden()) + " vs " +
+                                 std::to_string(text_->hidden()));
+    } else {
+      VisionSpec vs;
+      vs.patch = cfg_.vision.patch;
+      vs.merge = cfg_.vision.merge;
+      vs.temporal = cfg_.vision.temporal;
+      vs.resize = cfg_.vision.resize == "cv_cubic" ? ResizeKind::CvCubic : ResizeKind::PilBicubic;
+      vs.out_window = cfg_.vision.window;
+      for (int i = 0; i < 3; ++i) { vs.mean[i] = cfg_.vision.mean[i]; vs.std[i] = cfg_.vision.std[i]; }
+      vision_ = std::make_unique<VisionTower>(cfg_.visual, "visual", vs);
+      // DeepStack maps out of the tower must land in as many prefill inputs; a tower that
+      // emits them for a decoder that cannot take them would silently drop the image detail.
+      if (vision_->deepstack() != text_->prefill_extras())
+        throw std::runtime_error("[bllm] the vision tower returns " +
+                                 std::to_string(vision_->deepstack()) + " DeepStack maps but the "
+                                 "text prefill graph takes " +
+                                 std::to_string(text_->prefill_extras()));
+      {                                    // int16 tower -> int16 decoder: requantise directly
+        float es = 0.0f;
+        std::vector<float> xs;
+        if (text_->input_scales(es, xs)) vision_->set_target_scales(es, xs);
+      }
 
-    // Qwen3.5's merger emits exactly the text hidden size (1024), so no adapter is
-    // needed — but check, because a mismatch here is a silent garbage splice.
-    if (vision_->hidden() != text_->hidden())
-      throw std::runtime_error("[bllm] vision/text hidden size mismatch: " +
-                               std::to_string(vision_->hidden()) + " vs " +
-                               std::to_string(text_->hidden()));
+      // Qwen3.5's merger emits exactly the text hidden size (1024), so no adapter is
+      // needed — but check, because a mismatch here is a silent garbage splice.
+      if (vision_->hidden() != text_->hidden())
+        throw std::runtime_error("[bllm] vision/text hidden size mismatch: " +
+                                 std::to_string(vision_->hidden()) + " vs " +
+                                 std::to_string(text_->hidden()));
+    }
 
     // A multi-core .hbm (nash-p / S600) MUST be submitted to specific BPU cores —
     // the runtime rejects HB_UCP_CORE_ANY for the text decoder there (see NativeLlm,
@@ -143,8 +160,9 @@ class NativeVlm {
     im_end_ = tk_.token_to_id("<|im_end|>");
     // Qwen2.5-Omni spells these <|vision_bos|>/<|vision_eos|>; Qwen3.5 spells the
     // same roles <|vision_start|>/<|vision_end|>. Accept whichever the tokenizer has.
-    vision_bos_ = firstId({"<|vision_bos|>", "<|vision_start|>"});
-    vision_eos_ = firstId({"<|vision_eos|>", "<|vision_end|>"});
+    // PaddleOCR-VL (ERNIE) brackets an image with <|IMAGE_START|>/<|IMAGE_END|>.
+    vision_bos_ = firstId({"<|vision_bos|>", "<|vision_start|>", "<|IMAGE_START|>"});
+    vision_eos_ = firstId({"<|vision_eos|>", "<|vision_end|>", "<|IMAGE_END|>"});
     audio_bos_ = firstId({"<|audio_bos|>", "<|audio_start|>"});
     audio_eos_ = firstId({"<|audio_eos|>", "<|audio_end|>"});
     if (vision_bos_ < 0 || vision_eos_ < 0)
@@ -159,15 +177,52 @@ class NativeVlm {
     // plausible-looking nonsense, only claim video where the scheme is the one
     // implemented. Still images are unaffected: their 3-D layout IS shared, and
     // it is checked against the HF reference.
-    video_ok_ = cfg_.is_omni();
+    video_ok_ = cfg_.is_omni() && !navit_;
+    if (ernie() && cfg_.eos.empty())
+      throw std::runtime_error("[bllm] chat format \"ernie\" needs model.json 'eos'");
   }
 
   const ModelConfig& config() const { return cfg_; }
   const Tokenizer& tokenizer() const { return tk_; }
-  int vision_tokens() const { return vision_->n_token(); }
+  // A fixed tower's tokens per image; a NaViT tower's depend on the image (0 here).
+  int vision_tokens() const { return vision_ ? vision_->n_token() : 0; }
   // The square side this tower was compiled for — sample frames at it to
   // avoid resizing twice.
-  int vision_image_size() const { return vision_->image_size(); }
+  int vision_image_size() const { return vision_ ? vision_->image_size() : 0; }
+  // NaViT (PaddleOCR-VL): the merged grid (rows, cols) of the last image, and its bucket.
+  std::pair<int, int> last_image_grid() const {
+    return navit_ ? std::make_pair(navit_->grid_h(), navit_->grid_w()) : std::make_pair(0, 0);
+  }
+  int last_image_bucket() const { return navit_ ? navit_->last_bucket() : 0; }
+  // The text half alone: one turn whose image arrives as rows (gh*gw x hidden, raster order
+  // of the merged grid) instead of pixels — e.g. a float reference's image features, which
+  // separates what the decoder's quantisation changes from what the tower's does. Positions
+  // and the template are exactly chat()'s.
+  std::string chat_rows(const std::string& text, const float* rows, int gh, int gw, int max_new = 256,
+                        const OnText& on_text = {}) {
+    if (streaming_) throw std::runtime_error("[bllm] a stream is open; use stream_ask()");
+    if (gh <= 0 || gw <= 0) throw std::runtime_error("[bllm] chat_rows needs a grid");
+    text_->mark_turn_start();
+    Stream s(text_->hidden(), text_->next_pos());
+    openTurn(s);
+    appendText(s, {vision_bos_});
+    const int st = s.nextPos;
+    for (int r = 0; r < gh; ++r)
+      for (int c = 0; c < gw; ++c) s.push(rows + (size_t)(r * gw + c) * s.H, Pos3{st, st + r, st + c});
+    s.nextPos = st + std::max(gh, gw);
+    appendText(s, {vision_eos_});
+    appendUserText(s, text);
+    feedStream(s);
+    return streamDecode(max_new, on_text, {});
+  }
+
+  // NaViT tower only: one image's decoder rows (grid_h*grid_w x hidden, raster order),
+  // without touching the conversation — what a test compares against the float model.
+  std::vector<float> encode_image(const ImageRGB& im) {
+    if (!navit_) throw std::runtime_error("[bllm] encode_image needs a NaViT (PaddleOCR-VL) tower");
+    const float* r = navit_->encode(im.rgb, im.width, im.height);
+    return std::vector<float>(r, r + (size_t)navit_->n_token() * navit_->hidden());
+  }
   bool has_audio() const { return !cfg_.audio.empty() && !cfg_.mel_filters.empty(); }
   double last_decode_tps() const { return text_->decode_tps(); }
   // Tokens the last chat()/stream_ask() generated — the engine's count, not a re-encode
@@ -203,7 +258,8 @@ class NativeVlm {
   void set_bpu_priority(int priority) {
     sched_.priority = priority;
     text_->set_sched(sched_);
-    vision_->set_sched(mediaSched());
+    if (vision_) vision_->set_sched(mediaSched());
+    if (navit_) navit_->set_sched(mediaSched());
     if (audio_) audio_->set_sched(mediaSched());
   }
 
@@ -227,8 +283,7 @@ class NativeVlm {
     for (const ImageRGB& im : images) appendImage(s, im);
     for (const VideoClip& v : videos) appendVideo(s, v);
     for (const AudioPCM& au : audios) appendAudio(s, au);
-    appendText(s, tk_.encode(text));
-    closeTurn(s);
+    appendUserText(s, text);
     feedStream(s);
     return streamDecode(max_new, on_text, stop);
   }
@@ -245,8 +300,7 @@ class NativeVlm {
     Stream s(text_->hidden(), text_->next_pos());
     openTurn(s);
     for (const ImageRGB& im : images) appendImage(s, im);
-    appendText(s, tk_.encode(text));
-    closeTurn(s);
+    appendUserText(s, text);
     appendText(s, tk_.encode(reply));
     feedStream(s);
   }
@@ -380,7 +434,33 @@ class NativeVlm {
     }
   }
 
+  // PaddleOCR-VL's template: <|begin_of_sentence|>[system\n]User: <image>text\nAssistant:\n,
+  // a reply closed by </s>.
+  bool ernie() const { return cfg_.chat.format == "ernie"; }
+
+  void appendUserText(Stream& s, const std::string& text) {
+    if (ernie()) {
+      // One encode for the text and the marker after it, as the template renders them
+      // together (the image's special tokens before it split the string anyway).
+      appendText(s, tk_.encode(text + "\nAssistant:\n"));
+      return;
+    }
+    appendText(s, tk_.encode(text));
+    closeTurn(s);
+  }
+
   void openTurn(Stream& s) {
+    if (ernie()) {
+      if (first_turn_) {
+        if (cfg_.chat.bos >= 0) appendText(s, {cfg_.chat.bos});
+        if (!cfg_.chat.system.empty()) appendText(s, tk_.encode(cfg_.chat.system + "\n"));
+        first_turn_ = false;
+      } else {
+        appendText(s, {cfg_.eos.front()});       // the template closes a reply with </s>
+      }
+      appendText(s, tk_.encode("User: "));
+      return;
+    }
     if (first_turn_) {
       if (!cfg_.chat.system.empty()) {               // empty = no system block, as in HF
         appendText(s, {im_start_});
@@ -465,6 +545,16 @@ class NativeVlm {
     if (!im.rgb || im.width <= 0 || im.height <= 0)
       throw std::runtime_error("[bllm] empty image");
     appendText(s, {vision_bos_});
+    if (navit_) {                                // rows x cols at the image's own shape
+      const float* emb = navit_->encode(im.rgb, im.width, im.height);
+      const int GH = navit_->grid_h(), GW = navit_->grid_w(), st = s.nextPos;
+      for (int r = 0; r < GH; ++r)
+        for (int c = 0; c < GW; ++c)
+          s.push(emb + (size_t)(r * GW + c) * s.H, Pos3{st, st + r, st + c});
+      s.nextPos = st + std::max(GH, GW);         // HF: text resumes at max position + 1
+      appendText(s, {vision_eos_});
+      return;
+    }
     const float* emb = vision_->encode(im.rgb, im.width, im.height);
     const int G = vision_->spec().llm_grid();
     const int st = s.nextPos;
@@ -621,6 +711,7 @@ class NativeVlm {
   Tokenizer tk_;
   std::unique_ptr<TextEngine> text_;
   std::unique_ptr<VisionTower> vision_;
+  std::unique_ptr<NavitTower> navit_;
   std::unique_ptr<AudioTower> audio_;           // lazy: only built when audio is fed
   NativeSamplingParams sampling_;
   std::vector<std::string> stop_;

@@ -328,6 +328,9 @@ struct VideoClip { std::vector<ImageRGB> frames; double fps = 2.0; AudioPCM audi
 | `void append_turn(text, images, reply)` | 回放一轮**已经知道回复**的历史——只做 `openTurn`+媒体+文本+`closeTurn`+回复文本的 prefill，不进解码循环。留给下一轮的上下文与真的 `chat()` 过一遍逐位相同；给服务层重放"客户端刚重发、自己刚生成过"的历史用，见 `docker/serving/engine.py` 的 `_serve_vlm`。 |
 | `std::vector<int> encode(text) const` | 纯 tokenizer 编码（不套 ChatML），只用于统计 token 数。 |
 | `int vision_tokens() const` | 一个 frame-pair / 一张图占多少个 token。 |
+| `std::pair<int,int> last_image_grid() const` · `int last_image_bucket() const` | PaddleOCR-VL（`vision.kind = "navit"`）：上一张图占的解码器 token 行列数 `(rows, cols)`，以及视觉塔跑在哪个 patch 数分档。固定尺寸的塔返回 `(0, 0)` / `0`。 |
+| `std::vector<float> encode_image(const ImageRGB&)` | PaddleOCR-VL：一张图的解码器行（`rows*cols × hidden`，行优先），不动对话。 |
+| `std::string chat_rows(text, rows, rows_h, rows_w, max_new=256, on_text={})` | PaddleOCR-VL：图片以解码器行而不是像素给出的一轮——单独测解码器、排除视觉塔的接缝。 |
 | `int vision_image_size() const` | 这个塔编译时的正方形边长 —— 按它采样可以少缩放一次。 |
 | `bool has_audio() const` | 这个包带不带音频塔。 |
 | `double last_ttft_ms() const` | 上一轮首字延迟，**含媒体编码**。 |
@@ -337,6 +340,13 @@ struct VideoClip { std::vector<ImageRGB> frames; double fps = 2.0; AudioPCM audi
 
 构造时会检查视觉塔与文本塔的 hidden 尺寸是否一致 —— 不一致会抛异常，因为那是
 一次**静默的垃圾拼接**。
+
+**PaddleOCR-VL**（`chat.format = "ernie"`、`vision.kind = "navit"`）也走这个类，有两处不同。一轮用的是
+PaddleOCR-VL 自己的模板（`<|begin_of_sentence|>User: `、图片夹在 `<|IMAGE_START|>` 与 `<|IMAGE_END|>`
+之间、文本、`\nAssistant:\n`；回复以 `</s>` 结束）。视觉塔是 `NavitTower`（`bllm/native_navit.h`）：
+图片保持宽高比（HF 的 `smart_resize`、Pillow 双三次插值），视觉塔按这个网格跑、补齐到某个 patch 数分档，
+图像行在 `rows × cols` 网格上取 mrope 位置 `(t, t+row, t+col)`，下一个文本 token 在 `t + max(rows, cols)`，
+与 HF 的 `get_rope_index` 一致。
 
 ### 实时输入
 

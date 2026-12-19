@@ -7,6 +7,26 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+### 新增
+- **PaddleOCR-VL：文档识别，视觉塔和解码器都在 BPU 上。**
+  [PaddleOCR-VL-1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8) 的 0.9B 识别模型每次读一个
+  版面元素——文字、表格（OTSL）、公式（LaTeX）、图表——任务写在提示词里：
+  `bllm.load(dir).chat("OCR:", images=[crop])`。成品包是 Hugging Face 上的 `ruisv/bllm-paddleocr-vl-1.8`
+  （`s100p/ctx4k/`）。RDK S100P 上，OmniDocBench 中 145 个不参与校准的元素（文字 80、公式 40、表格 25），
+  贪心解码：文字相对真值的 NED 0.059（浮点模型 0.054），公式 0.175（0.178）；文字 81%、公式 73%、表格 56%
+  与浮点模型读出的完全相同。145 个上 bpurt 与 libdnn 的回答完全相同。首字 0.73–0.90 s（其中视觉塔约
+  0.58 s），解码 62–66 tok/s，BPU 内存 4.0 GiB。
+  - **每张图保持宽高比。**新的 NaViT 视觉塔（`bllm/native_navit.h`）按 HF `PaddleOCRVLImageProcessor`
+    的做法缩放——`smart_resize`，再用 Pillow 的 8 位双三次插值，两者都重写并与 HF、Pillow 逐位核对
+    （`tests/test_paddleocr_vl.py`）——并把随图片网格而变的逐行输入（缩放后的位置编码、2-D rope、补齐掩码）
+    交给图，所以一个编译好的图能处理任何形状。一个分档可以是一串分片图，残差流在分片之间留在 BPU 内存里。
+  - **PaddleOCR-VL 自己的模板**（`chat.format = "ernie"`）：`<|begin_of_sentence|>User: `、图片夹在
+    `<|IMAGE_START|>` 与 `<|IMAGE_END|>` 之间、文本、`\nAssistant:\n`；回复以 `</s>` 结束。图像行在
+    `rows × cols` 网格上取 mrope 位置，图后下一个文本 token 在 `max(rows, cols)` 之后，与 HF 一致。
+  - `NativeVlmSession.last_image_grid` / `last_image_bucket`、`encode_image(image)`（一张图的解码器行）和
+    `chat_rows(text, rows, rows_h, rows_w)`（图片以行给出的一轮——用来单独测解码器、排除视觉塔）；
+    `bllm::NativeVlm` 上相同。`bllm._bllm_native.smart_resize` 和 `resize_bicubic_pil` 暴露预处理。
+
 ## [0.12.1] — 2026-12-18
 
 ### 修复

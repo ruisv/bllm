@@ -8,6 +8,32 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **PaddleOCR-VL: document recognition, vision tower and decoder both on the BPU.**
+  [PaddleOCR-VL-1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8)'s 0.9B recognizer reads
+  one layout element per call — text, a table (OTSL), a formula (LaTeX), a chart — with the task
+  as the prompt: `bllm.load(dir).chat("OCR:", images=[crop])`. The package is
+  `ruisv/bllm-paddleocr-vl-1.8` on Hugging Face (`s100p/ctx4k/`). On an RDK S100P, 145
+  OmniDocBench elements that calibration did not use (80 text, 40 formulas, 25 tables), greedy:
+  text NED against ground truth 0.059 (the float model 0.054), formulas 0.175 (0.178); 81% of
+  text, 73% of formulas and 56% of tables read exactly as the float model does. bpurt and libdnn
+  give identical replies on all 145. First token 0.73–0.90 s (the vision tower ~0.58 s of it),
+  decode 62–66 tok/s, BPU memory 4.0 GiB.
+  - **Each image keeps its aspect ratio.** The new NaViT tower (`bllm/native_navit.h`) resizes
+    as HF's `PaddleOCRVLImageProcessor` does — `smart_resize`, then Pillow's 8-bit bicubic, both
+    re-implemented and held to HF and Pillow bit for bit (`tests/test_paddleocr_vl.py`) — and
+    hands the graph the per-row inputs that depend on the image's grid (resized position
+    embedding, 2-D rope, padding mask), so one compiled graph serves every shape. A bucket may
+    be a chain of part graphs; the residual stream stays in BPU memory between them.
+  - **PaddleOCR-VL's own template** (`chat.format = "ernie"`): `<|begin_of_sentence|>User: `,
+    the image between `<|IMAGE_START|>` and `<|IMAGE_END|>`, the text, `\nAssistant:\n`; a reply
+    closes with `</s>`. Image rows take mrope positions over a `rows × cols` grid, the next text
+    token at `max(rows, cols)` past the image, as HF places them.
+  - `NativeVlmSession.last_image_grid` / `last_image_bucket`, `encode_image(image)` (one image's
+    decoder rows) and `chat_rows(text, rows, rows_h, rows_w)` (a turn with the image given as
+    rows — what measures the decoder apart from the tower); the same on `bllm::NativeVlm`.
+    `bllm._bllm_native.smart_resize` and `resize_bicubic_pil` expose the preprocessing.
+
 ## [0.12.1] — 2026-12-18
 
 ### Fixed
