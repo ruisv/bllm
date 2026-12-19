@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(bllm LANGUAGES CXX VERSION 0.12.1)
+project(bllm LANGUAGES CXX VERSION 0.13.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,7 +46,7 @@ find_package(Tokenizers QUIET)  # HuggingFace `tokenizers` (Rust) via tokenizers
 set(BLLM_HAVE_NATIVE OFF)
 set(BLLM_HAVE_TOKENIZERS OFF)
 if(Hobot_FOUND)
-  find_package(bpurt 0.2 REQUIRED)  # bpurt::bpurt — BLLM's own BPU graph runtime
+  find_package(bpurt 0.3 REQUIRED)  # bpurt::bpurt — BLLM's own BPU graph runtime
   find_path(NLOHMANN_JSON_INCLUDE_DIR nlohmann/json.hpp)
   if(NOT NLOHMANN_JSON_INCLUDE_DIR)
     message(STATUS "BLLM: nlohmann/json.hpp not found — native backend skipped")

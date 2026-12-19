@@ -8,6 +8,8 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-19
+
 ### Added
 - **PaddleOCR-VL: document recognition, vision tower and decoder both on the BPU.**
   [PaddleOCR-VL-1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8)'s 0.9B recognizer reads
@@ -33,6 +35,18 @@ All notable changes to BLLM are documented here. The format follows
     decoder rows) and `chat_rows(text, rows, rows_h, rows_w)` (a turn with the image given as
     rows — what measures the decoder apart from the tower); the same on `bllm::NativeVlm`.
     `bllm._bllm_native.smart_resize` and `resize_bicubic_pil` expose the preprocessing.
+- **`bllm-make-model-dir` writes a PaddleOCR-VL manifest.** `--vision-kind navit` with
+  `--pos-table` (the tower's position-embedding table), `--min-pixels` / `--max-pixels`, and the
+  ERNIE template picked from the tokenizer's markers (`<|begin_of_sentence|>`,
+  `<|IMAGE_START|>`), with no system block unless `--system` gives one, as in PaddleOCR-VL's own
+  template. A NaViT tower without its position table, patch or normalisation is refused. The
+  published package's `model.json` is the tool's output, and reads the 145 evaluation elements
+  exactly as before.
+
+### Changed
+- **Building the native backend needs bpurt 0.3** (`find_package(bpurt 0.3 REQUIRED)`). bpurt
+  0.3 changes its soname to `libbpurt.so.0.3`, so BLLM 0.12.x packages stay on bpurt 0.2 and this
+  one takes 0.3.x.
 
 ## [0.12.1] — 2026-12-18
 
@@ -1214,7 +1228,8 @@ driving compiled `.hbm` graphs natively on the BPU (hbDNN / hbUCP), no extra LLM
 - **Packaging** — conda packages (`bllm`, `libbllm`, `tokenizers-cpp`) for linux-aarch64;
   `find_package(bllm)` for C++ consumers.
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/ruisv/bllm/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/ruisv/bllm/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/ruisv/bllm/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/ruisv/bllm/compare/v0.11.0...v0.11.1

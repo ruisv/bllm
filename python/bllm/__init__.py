@@ -27,7 +27,7 @@ from typing import Callable, Iterator, Optional
 
 # The native engine + unified NativeSession need only the BPU runtimes + the C++
 # tokenizer. The extension is absent on a dev host, so import it tolerantly.
-__version__ = "0.12.1"   # keep in sync with CMakeLists.txt project(... VERSION ...)
+__version__ = "0.13.0"   # keep in sync with CMakeLists.txt project(... VERSION ...)
 try:
     from ._bllm_native import (  # noqa: F401
         NativeEngine,

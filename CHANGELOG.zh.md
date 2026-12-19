@@ -7,6 +7,8 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.13.0] — 2026-12-19
+
 ### 新增
 - **PaddleOCR-VL：文档识别，视觉塔和解码器都在 BPU 上。**
   [PaddleOCR-VL-1.8](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8) 的 0.9B 识别模型每次读一个
@@ -26,6 +28,15 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
   - `NativeVlmSession.last_image_grid` / `last_image_bucket`、`encode_image(image)`（一张图的解码器行）和
     `chat_rows(text, rows, rows_h, rows_w)`（图片以行给出的一轮——用来单独测解码器、排除视觉塔）；
     `bllm::NativeVlm` 上相同。`bllm._bllm_native.smart_resize` 和 `resize_bicubic_pil` 暴露预处理。
+- **`bllm-make-model-dir` 能生成 PaddleOCR-VL 的清单。**`--vision-kind navit` 加 `--pos-table`（视觉塔的位置
+  编码表）、`--min-pixels` / `--max-pixels`；ERNIE 模板按 tokenizer 声明的标记（`<|begin_of_sentence|>`、
+  `<|IMAGE_START|>`）选出，除非 `--system` 指定，否则不带 system 段，与 PaddleOCR-VL 自己的模板一致。缺少位置
+  编码表、patch 或归一化参数的 NaViT 视觉塔会被拒绝。发布包里的 `model.json` 就是这个工具生成的，145 个评测
+  元素的回答与之前完全相同。
+
+### 变更
+- **编译原生后端需要 bpurt 0.3**（`find_package(bpurt 0.3 REQUIRED)`）。bpurt 0.3 的 soname 改为
+  `libbpurt.so.0.3`，所以 BLLM 0.12.x 的包继续用 bpurt 0.2，这一版用 0.3.x。
 
 ## [0.12.1] — 2026-12-18
 
@@ -929,7 +940,8 @@ snapshot 原语时，服务端降级为完整重新 prefill，并在启动时说
 - **打包** —— linux-aarch64 的 conda 包（`bllm`、`libbllm`、`tokenizers-cpp`）；C++ 使用方可用
   `find_package(bllm)`。
 
-[Unreleased]: https://github.com/ruisv/bllm/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/ruisv/bllm/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/ruisv/bllm/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/ruisv/bllm/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/ruisv/bllm/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/ruisv/bllm/compare/v0.11.0...v0.11.1
