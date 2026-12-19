@@ -233,6 +233,21 @@ bllm-make-model-dir hybrid ~/models/qwen3.5-0.8b-vlm \
 最后一条最阴：`t==h==w` 时两种布局**完全等价**，所以纯文本一切正常，只有喂进图像之后
 位置才开始错。工具因此对 hybrid + `--visual` 强制要求这四个参数，不给默认值。
 
+PaddleOCR-VL 是带 NaViT 视觉塔的 `omni` 包，每张图保持宽高比。ERNIE 模板按 tokenizer 选出，eos 取自
+权重目录里的 `generation_config.json`，所以要传权重目录自带的 `tokenizer.json`：
+
+```bash
+bllm-make-model-dir omni ~/models/paddleocr-vl-1.8 \
+    --hbm text.hbm --visual visual.hbm --embed embed_tokens.bin \
+    --tokenizer PaddleOCR-VL-1.8/tokenizer.json \
+    --vision-kind navit --pos-table pos_embed.bin \
+    --vision-patch 14 --vision-mean 0.5 --vision-std 0.5 \
+    --min-pixels 112896 --max-pixels 200704 --rope-theta 5e5 --cache-len 4096
+```
+
+用 `--vision-kind navit` 时 `--pos-table`、`--vision-patch`、`--vision-mean/std` 必填。`--max-pixels`
+超过编译分档能容纳的大小时，加载时会自动调低。
+
 ## 五、跑起来
 
 ```python

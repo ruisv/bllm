@@ -272,3 +272,60 @@ def test_hybrid_without_vision_stays_text_only(tmp_path):
     cfg = json.loads((out / "model.json").read_text())
     assert "visual" not in cfg and "vision" not in cfg
     assert "mrope_section" not in cfg and "mrope_interleaved" not in cfg
+
+
+# PaddleOCR-VL (ERNIE-4.5 decoder): no ChatML markers, a sentence marker and image brackets.
+ERNIE_ADDED = [
+    {"content": "</s>", "id": 2, "special": True},
+    {"content": "<|end_of_sentence|>", "id": 100272, "special": True},
+    {"content": "<|begin_of_sentence|>", "id": 100273, "special": True},
+    {"content": "<|IMAGE_START|>", "id": 101305, "special": True},
+    {"content": "<|IMAGE_END|>", "id": 101306, "special": True},
+]
+NAVIT_FLAGS = ["--vision-kind", "navit", "--vision-patch", "14",
+               "--vision-mean", "0.5", "--vision-std", "0.5"]
+
+
+def _navit_src(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    tok = write_tokenizer(src, added=ERNIE_ADDED)
+    (src / "generation_config.json").write_text('{"eos_token_id": 2}')
+    for n in ("text.hbm", "visual.hbm", "embed.bin", "pos.bin"):
+        (src / n).write_bytes(b"\0")
+    return src, tok
+
+
+def _navit_args(out, src, tok):
+    return ["omni", str(out), "--hbm", str(src / "text.hbm"), "--visual", str(src / "visual.hbm"),
+            "--embed", str(src / "embed.bin"), "--tokenizer", str(tok), "--rope-theta", "5e5"]
+
+
+def test_paddleocr_vl_manifest(tmp_path):
+    src, tok = _navit_src(tmp_path)
+    out = tmp_path / "o"
+    assert _run(_navit_args(out, src, tok) + NAVIT_FLAGS +
+                ["--pos-table", str(src / "pos.bin"), "--max-pixels", "200704"]) == 0
+    cfg = json.loads((out / "model.json").read_text())
+    assert cfg["eos"] == [2]
+    # ERNIE's template, and no system block unless one is asked for (HF has none).
+    assert cfg["chat"] == {"format": "ernie", "bos": 100273, "system": ""}
+    assert cfg["rope_theta"] == 5e5 and cfg["mrope_section"] == [16, 24, 24]
+    assert cfg["vision"] == {"patch": 14, "mean": [0.5] * 3, "std": [0.5] * 3,
+                             "kind": "navit", "max_pixels": 200704, "pos_table": "pos_embed.bin"}
+    assert (out / "pos_embed.bin").exists()
+
+
+@pytest.mark.parametrize("drop", ["--pos-table", "--vision-patch", "--vision-mean"])
+def test_navit_requires_its_settings(tmp_path, drop):
+    src, tok = _navit_src(tmp_path)
+    flags = NAVIT_FLAGS + ["--pos-table", str(src / "pos.bin")]
+    i = flags.index(drop)
+    with pytest.raises(SystemExit):
+        _run(_navit_args(tmp_path / "o", src, tok) + flags[:i] + flags[i + 2:])
+
+
+def test_navit_flags_need_a_navit_tower(tmp_path):
+    src, tok = _navit_src(tmp_path)
+    with pytest.raises(SystemExit):
+        _run(_navit_args(tmp_path / "o", src, tok) + ["--max-pixels", "200704"])

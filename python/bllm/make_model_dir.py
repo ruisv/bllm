@@ -31,6 +31,14 @@ Ships with the package, so `conda install bllm` puts it on PATH:
         --mrope-section 11 11 10 --mrope-interleaved \
         --vision-patch 16 --vision-mean 0.5 --vision-std 0.5
 
+    # PaddleOCR-VL: an omni-style decoder (host embeddings, 3-D mrope) with a NaViT tower
+    # that keeps each image's aspect ratio. The ERNIE template is picked from the
+    # tokenizer; the tower's pixel bounds and position table have to be stated.
+    bllm-make-model-dir omni   out_dir --hbm text.hbm --visual visual.hbm \
+        --embed embed_tokens.bin --tokenizer PaddleOCR-VL-1.8/tokenizer.json \
+        --vision-kind navit --pos-table pos_embed.bin --vision-patch 14 \
+        --vision-mean 0.5 --vision-std 0.5 --max-pixels 200704 --rope-theta 5e5
+
     # an official D-Robotics LLM 2.0 package dir: everything is read from the .hbm
     bllm-make-model-dir official out_dir Qwen3-1.7B_w4/      # board only (reads the .hbm)
 
@@ -77,6 +85,10 @@ PHI_USER, PHI_ASSISTANT, PHI_SYSTEM, PHI_END = "<|user|>", "<|assistant|>", "<|s
 # Legacy sentencepiece tokenizers carry no added_tokens at all (InternLM2); there the
 # stop token genuinely does live in the vocabulary.
 SENTENCEPIECE_EOS = ["</s>", "<eos>"]
+# ERNIE (PaddleOCR-VL): `<|begin_of_sentence|>User: ...\nAssistant:\n`, a reply closed by
+# </s>. Detected when the tokenizer declares the sentence marker and the image brackets.
+ERNIE_BOS, ERNIE_IMAGE_START = "<|begin_of_sentence|>", "<|IMAGE_START|>"
+DEFAULT_SYSTEM = "You are a helpful assistant."
 
 # The official Omni release splits its inputs across model/ and config/, and the host
 # embedding table is named without any hint that it belongs to Omni — so a user who
@@ -225,6 +237,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--vision-mean", type=float, nargs="+",
                     help="pixel mean, 1 or 3 values (CLIP for omni, 0.5 for Qwen3.5)")
     ap.add_argument("--vision-std", type=float, nargs="+", help="pixel std, 1 or 3 values")
+    ap.add_argument("--vision-kind", choices=["fixed", "navit"],
+                    help="navit: the tower keeps each image's aspect ratio and runs in "
+                         "patch-count buckets (PaddleOCR-VL); default fixed (one square side)")
+    ap.add_argument("--pos-table", help="navit: the tower's position-embedding table "
+                                        "([side*side, hidden] f32)")
+    ap.add_argument("--min-pixels", type=int, help="navit: smart_resize lower bound "
+                                                    "(default 112896, HF's)")
+    ap.add_argument("--max-pixels", type=int,
+                    help="navit: smart_resize upper bound; the runtime lowers it further to "
+                         "what the largest compiled bucket holds")
     ap.add_argument("--mrope-interleaved", action="store_true",
                     help="rope layout is [THWTHW...] (Qwen3.5) rather than contiguous runs (omni)")
     ap.add_argument("--audio", help="audio tower .hbm (omni)")
@@ -251,7 +273,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mrope-section", type=int, nargs=3, metavar=("T", "H", "W"),
                     help="rope dim split (omni default 16 24 24; Qwen3.5 is 11 11 10)")
     ap.add_argument("--eos", type=int, nargs="+", help="override the stop-token ids")
-    ap.add_argument("--system", default="You are a helpful assistant.")
+    ap.add_argument("--system", default=None,
+                    help=f"system prompt (ChatML/Phi default: \"{DEFAULT_SYSTEM}\"; "
+                         "ERNIE default: none, as in PaddleOCR-VL's template)")
     ap.add_argument("--dialect", choices=["qwen2.5", "qwen3", "qwen3-instruct", "qwen3.5"],
                     help="ChatML template family the OpenAI server renders conversations by — "
                          "default system, thinking in history, tool calls (Qwen3.5: qwen3.5); "
@@ -300,6 +324,19 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("a hybrid VLM needs --vision-patch (Qwen3.5: 16)")
         if not args.vision_mean or not args.vision_std:
             ap.error("a hybrid VLM needs --vision-mean and --vision-std (Qwen3.5: 0.5 0.5)")
+    if args.vision_kind == "navit":
+        # Nothing in the tower .hbm says how big an image may get or where the
+        # position table is, and a wrong patch or normalisation decodes as noise.
+        if args.arch != "omni":
+            ap.error("--vision-kind navit goes with arch omni (PaddleOCR-VL)")
+        if not args.pos_table:
+            ap.error("a NaViT tower needs --pos-table (its position-embedding table)")
+        if not args.vision_patch:
+            ap.error("a NaViT tower needs --vision-patch (PaddleOCR-VL: 14)")
+        if not args.vision_mean or not args.vision_std:
+            ap.error("a NaViT tower needs --vision-mean and --vision-std (PaddleOCR-VL: 0.5 0.5)")
+    elif args.pos_table or args.min_pixels or args.max_pixels:
+        ap.error("--pos-table, --min-pixels and --max-pixels are for --vision-kind navit")
     if bool(args.audio) != bool(args.mel_filters):
         ap.error("--audio and --mel-filters go together: the audio tower needs its mel "
                  f"filter bank ({OMNI_SOURCES['--mel-filters']}). Pass both, or neither "
@@ -342,17 +379,22 @@ def main(argv: list[str] | None = None) -> int:
         cfg["cache_len"] = args.cache_len
 
     # Pick the chat template from the markers the tokenizer actually declares.
+    system = DEFAULT_SYSTEM if args.system is None else args.system
     if CHATML_START in specials and CHATML_END in specials:
         cfg["chat"] = {"format": "chatml", "im_start": specials[CHATML_START],
-                       "im_end": specials[CHATML_END], "system": args.system}
+                       "im_end": specials[CHATML_END], "system": system}
         if args.dialect:
             cfg["chat"]["dialect"] = args.dialect
     elif PHI_USER in specials and PHI_ASSISTANT in specials and PHI_END in specials:
         cfg["chat"] = {"format": "phi", "r_user": specials[PHI_USER],
                        "r_assistant": specials[PHI_ASSISTANT], "r_end": specials[PHI_END],
-                       "system": args.system}
+                       "system": system}
         if PHI_SYSTEM in specials:
             cfg["chat"]["r_system"] = specials[PHI_SYSTEM]
+    elif ERNIE_BOS in specials and ERNIE_IMAGE_START in specials:
+        # The template also closes each reply with eos[0] (</s>), so eos must be HF's.
+        cfg["chat"] = {"format": "ernie", "bos": specials[ERNIE_BOS],
+                       "system": args.system or ""}
     elif args.arch == "pi05":
         cfg["chat"] = {"format": "none"}          # a policy has no chat template
     else:
@@ -479,6 +521,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.vision_merge: vis["merge"] = args.vision_merge
         if args.vision_mean: vis["mean"] = _triple(args.vision_mean)
         if args.vision_std: vis["std"] = _triple(args.vision_std)
+        if args.vision_kind == "navit":
+            vis["kind"] = "navit"
+            if args.min_pixels: vis["min_pixels"] = args.min_pixels
+            if args.max_pixels: vis["max_pixels"] = args.max_pixels
+            vis["pos_table"] = "pos_embed.bin"
+            payload["pos_embed.bin"] = Path(args.pos_table)
         if vis:
             cfg["vision"] = vis
 

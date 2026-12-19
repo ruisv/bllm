@@ -261,6 +261,22 @@ The last one is the nastiest: with `t==h==w` the two layouts are **identical**, 
 works perfectly and positions only go wrong once an image is fed. The tool therefore requires
 all four for hybrid + `--visual` and gives them no defaults.
 
+PaddleOCR-VL is an `omni` package with a NaViT tower, which keeps each image's aspect ratio. The
+ERNIE template is picked from the tokenizer, and eos from the checkpoint's
+`generation_config.json`, so pass the checkpoint's own `tokenizer.json`:
+
+```bash
+bllm-make-model-dir omni ~/models/paddleocr-vl-1.8 \
+    --hbm text.hbm --visual visual.hbm --embed embed_tokens.bin \
+    --tokenizer PaddleOCR-VL-1.8/tokenizer.json \
+    --vision-kind navit --pos-table pos_embed.bin \
+    --vision-patch 14 --vision-mean 0.5 --vision-std 0.5 \
+    --min-pixels 112896 --max-pixels 200704 --rope-theta 5e5 --cache-len 4096
+```
+
+`--pos-table`, `--vision-patch` and `--vision-mean/std` are required with `--vision-kind navit`.
+`--max-pixels` above what the compiled bucket holds is lowered at load time.
+
 ## 5. Run it
 
 ```python
