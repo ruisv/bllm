@@ -294,14 +294,18 @@ instead of 2.5 (0.8B), **3.6** instead of 5.4 (2B) and **6.7** instead of 10.7 (
 loads faster; the output is byte-identical. If you have a package already, `hf download` it again
 and delete the old `model_prefill.hbm`. An older bllm loads the new packages too.
 
-**PaddleOCR-VL-1.8** (document recognition, RDK S100P, needs bllm ≥ 0.13; see
+**PaddleOCR-VL-1.8** (document recognition, RDK S100P / S100 / S600, needs bllm ≥ 0.13; see
 [PaddleOCR-VL](#paddleocr-vl-document-recognition)):
 
 **📦 [ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8)**
 
 ```bash
 hf download ruisv/bllm-paddleocr-vl-1.8 --include "s100p/ctx4k/*" --local-dir bllm-paddleocr-vl-1.8
+# RDK S100: "s100/ctx4k/*"; RDK S600: "s600/ctx4k/*" (4 cores) or "s600/ctx4k-1core/*" (1 core)
 ```
+
+The S600 4-core build needs one environment variable before it loads; see
+[PaddleOCR-VL](#paddleocr-vl-document-recognition).
 
 Conversion methodology, acceptance protocol, and every rejected build are in
 [bllm-model-zoo](https://github.com/ruisv/bllm-model-zoo).
@@ -585,7 +589,7 @@ and the tower runs at the image's own grid, padded to the 1024 patches it is com
 larger image is scaled down to fit (about 200 k pixels instead of the model's 1.0 M); on the
 evaluation set below that changed nothing measurable against ground truth for text and formulas.
 
-S100P, measured on 145 held-out OmniDocBench elements (80 text, 40 formulas, 25 tables), greedy:
+The S100P build, measured on 145 held-out OmniDocBench elements (80 text, 40 formulas, 25 tables), greedy:
 
 | | text | formulas | tables |
 |---|---|---|---|
@@ -594,18 +598,35 @@ S100P, measured on 145 held-out OmniDocBench elements (80 text, 40 formulas, 25 
 | NED against the float model's reply | 0.014 | 0.035 | 0.009 |
 
 (Float model run with the same image cap. Tables come out in OTSL and are compared with the
-float model only.) bpurt and libdnn give identical replies on all 145. Speed, min of 3 rounds:
+float model only.) bpurt and libdnn give identical replies on all 145. The S100 build (measured
+on an S100P) and the S600 builds pass the same set: NED against ground truth 0.059 / 0.057 for
+text and 0.182 / 0.185 for formulas (S100 / S600), and the S600's 4-core and 1-core builds give
+the same reply on all 145; the model card has every figure.
 
-| element | image tokens | vision tower | first token | decode |
+Speed: the same four elements (a text line, a paragraph, a formula, a table), best of 3 rounds
+each; the table gives the range over the four, vanilla libdnn in brackets:
+
+| board / build | vision tower | first token | decode | BPU memory |
 |---|---|---|---|---|
-| text line | 3 × 58 | 576 ms | 0.73 s | 62 tok/s |
-| paragraph | 11 × 23 | 585 ms | 0.90 s | 66 tok/s |
-| formula | 4 × 42 | 574 ms | 0.73 s | 65 tok/s |
-| table | 9 × 26 | 593 ms | 0.75 s | 66 tok/s |
+| S100P | 574–593 ms (576–595) | 0.73–0.90 s (0.74–0.90) | 62–66 tok/s (61–64) | 4.00 GiB (4.12) |
+| S100 build, on an S100P | 569–588 ms (570–589) | 0.72–0.88 s (0.72–0.88) | 63–66 tok/s (61–64) | 3.95 GiB (3.93) |
+| S600, 4 cores | 99–115 ms | 0.17–0.25 s | 161–170 tok/s | 2.01 GiB |
+| S600, 1 core | 217–233 ms (218–235) | 0.28–0.34 s (0.28–0.34) | 143–151 tok/s (136–142) | 1.19 GiB (1.17) |
 
-BPU memory with the model loaded: 4.0 GiB (bpurt; 4.1 GiB on libdnn). The vision tower takes
-the same time for every image (it always runs at its compiled size) and is most of the first
-token; the tower is 3.2 GiB of the memory.
+The vision tower takes the same time for every image (it always runs at its compiled size) and
+is most of the first token. The S600 4-core build runs on libdnn only, hence one figure.
+
+**The S600 4-core build needs one environment variable**, set before the model loads:
+
+```bash
+export HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6
+```
+
+Its graphs are compiled to use 6 MiB of each core's on-chip L2 memory (the budget D-Robotics'
+own S600 LLM recipes use), and the runtime hands out none unless asked: without the variable the
+first image fails with `L2 memory not enough ... user-assigned l2 memspace size: [0, 0, 0, 0]`.
+These graphs run on libdnn — bpurt does not place buffers in L2 memory yet, and BLLM falls back
+to libdnn by itself. The 1-core build needs neither.
 
 ## Speech: talk to Qwen3.5
 
@@ -812,7 +833,7 @@ offline and validated on the board):
 
 - **Qwen3.5-0.8B / 2B / 4B** (hybrid SSM, strict 100% on-BPU int8; the official 2.0 one is S600-only)
 - **GLM-Edge** · **Phi-4-mini** (int8, predating the official 2.0 w8 package)
-- **PaddleOCR-VL-1.8** (document recognition: text, tables, formulas; vision tower and decoder on the BPU, S100P)
+- **PaddleOCR-VL-1.8** (document recognition: text, tables, formulas; vision tower and decoder on the BPU, S100P / S100 / S600)
 
 Model conversion (how a `.hbm` is produced) is an offline process, out of scope here; this
 repo consumes a finished `.hbm` + tokenizer config. Prebuilt packages: see

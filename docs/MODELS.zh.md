@@ -297,13 +297,19 @@ KV 窗口**就是**上下文：越界会抛异常而不是静默丢弃，因为�
 
 ## 八、PaddleOCR-VL：下载即用，每次识别一个版面元素
 
-[ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8) 是现成的模型目录
-（RDK S100P，ION `balanced`）：
+[ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8) 里是现成的模型目录：
+RDK S100P 用 `s100p/`，S100 用 `s100/`，S600 用 `s600/ctx4k`（4 核图）或 `s600/ctx4k-1core`（单核图）。
+S100P 和 S100 要 ION `balanced`：
 
 ```bash
 hf download ruisv/bllm-paddleocr-vl-1.8 --include "s100p/ctx4k/*" --local-dir bllm-paddleocr-vl-1.8
 sudo bllm-bpu-mem bllm-paddleocr-vl-1.8/s100p/ctx4k --load      # bpurt 上 4.0 GiB
+#  s100/ctx4k：4.0 GiB    s600/ctx4k：2.0 GiB    s600/ctx4k-1core：1.2 GiB
 ```
+
+**S600 的 4 核版加载前要 `export HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6`。**它的图用了每个核 6 MiB 的
+片上 L2 内存，运行时不设就不分，第一张图就报 `L2 memory not enough`。这些图在 libdnn 上跑（bpurt 还不会
+把缓冲区放进 L2 内存，BLLM 会自动退回）。单核版两样都不需要，首字慢约 0.1 s。
 
 ```python
 ocr = bllm.load("bllm-paddleocr-vl-1.8/s100p/ctx4k")
@@ -316,5 +322,6 @@ ocr.reset(); ocr.chat("Table Recognition:", images=["table.png"], max_new=2048)
   和 PaddleOCR 自己的流水线一样。裁图之间 `reset()`：每块是一段独立的对话。
 - **图片保持宽高比**（HF 的 `smart_resize` 和 Pillow 双三次插值，都逐位一致），补齐到视觉塔的 1024 patch；
   更大的裁图缩小到约 20 万像素。`last_image_grid` 报告它占了多少解码器 token。
-- **视觉塔每张图约 0.58 s，与图大小无关**，因为总是按编译尺寸跑；解码约 65 tok/s，所以长表格的时间主要在解码。
+- **视觉塔每张图耗时相同，与图大小无关**，因为总是按编译尺寸跑：S100P 上 0.58 s，S600 4 核 0.10 s、单核 0.22 s。
+  解码 S100P 约 65 tok/s，S600 150–170 tok/s，所以长表格的时间主要在解码。
 - 表格输出为 OTSL（`<fcel>`、`<lcel>`、`<ucel>`、`<xcel>`、`<ecel>`、`<nl>`），公式为 LaTeX，与原模型一致。

@@ -8,6 +8,17 @@ All notable changes to BLLM are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **PaddleOCR-VL for the RDK S100 and S600.** `ruisv/bllm-paddleocr-vl-1.8` now also has
+  `s100/ctx4k` (`nash-e`) and, for the S600 (`nash-p`), `s600/ctx4k` with 4-core graphs and
+  `s600/ctx4k-1core` with 1-core ones; no code change, bllm ≥ 0.13 loads them. Same 145
+  elements as the S100P build: the S100 build (run on an S100P, no S100 at hand) reads text at
+  NED 0.059 and formulas at 0.182 at the S100P build's speed; on an S600 both builds give the
+  same reply on all 145 (text 0.057, formulas 0.185), first token 0.17–0.25 s and decode
+  161–170 tok/s on 4 cores, 0.28–0.34 s and 143–151 tok/s on 1. The 4-core build needs
+  `HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6` set before it loads and runs on libdnn (bpurt does
+  not place buffers in L2 memory yet).
+
 ## [0.13.0] — 2026-12-19
 
 ### Added

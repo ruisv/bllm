@@ -332,13 +332,21 @@ repo's runtime path, and the official release ships no alternative.
 
 ## 8. PaddleOCR-VL: a downloaded package, one layout element per call
 
-[ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8) is a ready model
-directory (RDK S100P, ION `balanced`):
+[ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8) holds ready model
+directories for the RDK S100P (`s100p/`), S100 (`s100/`) and S600 (`s600/ctx4k` with 4-core graphs,
+`s600/ctx4k-1core` with 1-core ones). The S100P and S100 need ION `balanced`:
 
 ```bash
 hf download ruisv/bllm-paddleocr-vl-1.8 --include "s100p/ctx4k/*" --local-dir bllm-paddleocr-vl-1.8
 sudo bllm-bpu-mem bllm-paddleocr-vl-1.8/s100p/ctx4k --load      # 4.0 GiB on bpurt
+#  s100/ctx4k: 4.0 GiB    s600/ctx4k: 2.0 GiB    s600/ctx4k-1core: 1.2 GiB
 ```
+
+**On the S600, the 4-core build needs `export HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6`** before the
+model loads. Its graphs use 6 MiB of each core's on-chip L2 memory, and the runtime assigns none
+unless told: without it the first image fails with `L2 memory not enough`. Those graphs run on
+libdnn (bpurt does not place buffers in L2 memory yet; BLLM falls back by itself). The 1-core
+build needs neither, and is about 0.1 s slower to the first token.
 
 ```python
 ocr = bllm.load("bllm-paddleocr-vl-1.8/s100p/ctx4k")
@@ -353,7 +361,8 @@ ocr.reset(); ocr.chat("Table Recognition:", images=["table.png"], max_new=2048)
 - **The image keeps its aspect ratio** (HF's `smart_resize` and Pillow's bicubic, both exact),
   padded into the tower's 1024-patch size; a larger crop is scaled down to about 200 k pixels.
   `last_image_grid` says how many decoder tokens it took.
-- **The tower costs about 0.58 s per image whatever its size**, since it always runs at its
-  compiled size; decode is ~65 tok/s, so a long table is mostly decode time.
+- **The tower costs the same per image whatever its size**, since it always runs at its compiled
+  size: 0.58 s on an S100P, 0.10 s on an S600 with 4 cores, 0.22 s with 1. Decode is ~65 tok/s on
+  an S100P and 150–170 on an S600, so a long table is mostly decode time.
 - Tables come out in OTSL (`<fcel>`, `<lcel>`, `<ucel>`, `<xcel>`, `<ecel>`, `<nl>`), formulas in
   LaTeX, as from the original model.

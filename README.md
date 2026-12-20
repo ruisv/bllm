@@ -263,13 +263,16 @@ hf download ruisv/bllm-qwen3.5-2b --include "s100p/ctx512/*" --local-dir bllm-qw
 **6.7 GiB**（ctx4k），加载也更快，输出与原来逐字节相同。已经下载过的，重新 `hf download` 一次，再删掉旧的
 `model_prefill.hbm`；老版本 bllm 也能加载新包。
 
-**PaddleOCR-VL-1.8**（文档识别，RDK S100P，需要 bllm ≥ 0.13，见 [PaddleOCR-VL](#paddleocr-vl文档识别)）：
+**PaddleOCR-VL-1.8**（文档识别，RDK S100P / S100 / S600，需要 bllm ≥ 0.13，见 [PaddleOCR-VL](#paddleocr-vl文档识别)）：
 
 **📦 [ruisv/bllm-paddleocr-vl-1.8](https://huggingface.co/ruisv/bllm-paddleocr-vl-1.8)**
 
 ```bash
 hf download ruisv/bllm-paddleocr-vl-1.8 --include "s100p/ctx4k/*" --local-dir bllm-paddleocr-vl-1.8
+# RDK S100 用 "s100/ctx4k/*"；RDK S600 用 "s600/ctx4k/*"（4 核）或 "s600/ctx4k-1core/*"（单核）
 ```
+
+S600 的 4 核版加载前要设一个环境变量，见 [PaddleOCR-VL](#paddleocr-vl文档识别)。
 
 转换方法论、验收协议、被拒绝的构建版本见
 [bllm-model-zoo](https://github.com/ruisv/bllm-model-zoo)。
@@ -527,7 +530,7 @@ print(ocr.chat("Formula Recognition:", images=["eq.png"]))                   # �
 视觉塔按图片自己的网格跑，补齐到编译时的 1024 个 patch。更大的图缩小到放得下（约 20 万像素，模型默认
 上限是 100 万）；在下面的评测集上，这对文字和公式相对真值没有可测出的影响。
 
-S100P 实测，OmniDocBench 中 145 个不参与校准的版面元素（文字 80、公式 40、表格 25），贪心解码：
+S100P 实测（S100P 版），OmniDocBench 中 145 个不参与校准的版面元素（文字 80、公式 40、表格 25），贪心解码：
 
 | | 文字 | 公式 | 表格 |
 |---|---|---|---|
@@ -536,17 +539,30 @@ S100P 实测，OmniDocBench 中 145 个不参与校准的版面元素（文字 8
 | 相对浮点模型回答的 NED | 0.014 | 0.035 | 0.009 |
 
 （浮点模型用同样的图片上限跑。表格输出为 OTSL，只与浮点模型比。）145 个元素上 bpurt 与 libdnn 的
-回答完全相同。速度（3 轮取最好）：
+回答完全相同。S100 版（在 S100P 上测）和 S600 版用同一套元素验收：相对真值的 NED 文字 0.059 / 0.057、
+公式 0.182 / 0.185（S100 / S600），S600 的 4 核版与单核版 145 个回答逐字相同，逐项数字见 model card。
 
-| 元素 | 图像 token | 视觉塔 | 首字 | 解码 |
+速度：同样四个元素（一行文字、一段文字、公式、表格）各跑 3 轮取最好，表里是四个元素的范围，括号里是
+原样 libdnn：
+
+| 板子 / 构建 | 视觉塔 | 首字 | 解码 | BPU 内存 |
 |---|---|---|---|---|
-| 一行文字 | 3 × 58 | 576 ms | 0.73 s | 62 tok/s |
-| 一段文字 | 11 × 23 | 585 ms | 0.90 s | 66 tok/s |
-| 公式 | 4 × 42 | 574 ms | 0.73 s | 65 tok/s |
-| 表格 | 9 × 26 | 593 ms | 0.75 s | 66 tok/s |
+| S100P | 574–593 ms（576–595） | 0.73–0.90 s（0.74–0.90） | 62–66 tok/s（61–64） | 4.00 GiB（4.12） |
+| S100 版，在 S100P 上测 | 569–588 ms（570–589） | 0.72–0.88 s（0.72–0.88） | 63–66 tok/s（61–64） | 3.95 GiB（3.93） |
+| S600，4 核 | 99–115 ms | 0.17–0.25 s | 161–170 tok/s | 2.01 GiB |
+| S600，单核 | 217–233 ms（218–235） | 0.28–0.34 s（0.28–0.34） | 143–151 tok/s（136–142） | 1.19 GiB（1.17） |
 
-加载后占 BPU 内存 4.0 GiB（bpurt；libdnn 4.1 GiB）。视觉塔每张图耗时相同（总是按编译尺寸跑），
-是首字延迟的大头；内存里 3.2 GiB 是视觉塔。
+视觉塔每张图耗时相同（总是按编译尺寸跑），是首字延迟的大头。S600 4 核版只在 libdnn 上跑，所以只有一列。
+
+**S600 4 核版要一个环境变量**，在加载模型之前设好：
+
+```bash
+export HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6
+```
+
+它的图编译时用了每个核 6 MiB 的片上 L2 内存（地瓜自己的 S600 大模型配方也是这个预算），运行时不设就一点
+也不分，第一张图就报 `L2 memory not enough ... user-assigned l2 memspace size: [0, 0, 0, 0]`。这些图在
+libdnn 上跑：bpurt 还不会把缓冲区放进 L2 内存，BLLM 会自动退回 libdnn。单核版两样都不需要。
 
 ## 语音：说给 Qwen3.5 听
 
@@ -721,7 +737,7 @@ decode 几乎全在 BPU 上，三者相同。S600 上 Qwen3.5-4B 的 prefill 每
 
 - **Qwen3.5-0.8B / 2B / 4B**（混合 SSM，100% 落 BPU int8；官方 2.0 只发了 S600 版）
 - **GLM-Edge** · **Phi-4-mini**（int8，早于官方 2.0 的 w8 包）
-- **PaddleOCR-VL-1.8**（文档识别：文字、表格、公式；视觉塔和解码器都在 BPU 上，S100P）
+- **PaddleOCR-VL-1.8**（文档识别：文字、表格、公式；视觉塔和解码器都在 BPU 上，S100P / S100 / S600）
 
 模型转换（`.hbm` 如何产出）是离线流程，不在本仓范围；本仓消费成品 `.hbm` + tokenizer 配置。
 预编译好的模型包见[快速上手](#快速上手)。
