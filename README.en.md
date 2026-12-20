@@ -610,24 +610,24 @@ each; the table gives the range over the four, vanilla libdnn in brackets:
 |---|---|---|---|---|
 | S100P | 574–593 ms (576–595) | 0.73–0.90 s (0.74–0.90) | 62–66 tok/s (61–64) | 4.00 GiB (4.12) |
 | S100 build, on an S100P | 569–588 ms (570–589) | 0.72–0.88 s (0.72–0.88) | 63–66 tok/s (61–64) | 3.95 GiB (3.93) |
-| S600, 4 cores | 99–115 ms | 0.17–0.25 s | 161–170 tok/s | 2.01 GiB |
+| S600, 4 cores | 94–110 ms (98–114) | 0.17–0.25 s (0.17–0.25) | 189–199 tok/s (162–170) | 1.79 GiB (2.01) |
 | S600, 1 core | 217–233 ms (218–235) | 0.28–0.34 s (0.28–0.34) | 143–151 tok/s (136–142) | 1.19 GiB (1.17) |
 
 The vision tower takes the same time for every image (it always runs at its compiled size) and
-is most of the first token. The S600 4-core build runs on libdnn only, hence one figure.
+is most of the first token. The S600 4-core build's bpurt figures need bpurt 0.3.1; see below.
 
-**The S600 4-core build needs one environment variable**, set before the model loads:
+**The S600 4-core build's graphs use on-chip L2 memory**: 6 MiB per core, as they were compiled
+(the budget D-Robotics' own S600 LLM recipes use). From bpurt 0.3.1 on they run on bpurt with
+nothing to set; bllm 0.13.0 needs only that bpurt, not a reinstall. bpurt 0.3.0 does not take such
+graphs and BLLM falls back to libdnn, which needs, before the model loads:
 
 ```bash
 export HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6
 ```
 
-Its graphs are compiled to use 6 MiB of each core's on-chip L2 memory (the budget D-Robotics'
-own S600 LLM recipes use), and the runtime hands out none unless asked: without the variable the
-first image fails with `L2 memory not enough ... user-assigned l2 memspace size: [0, 0, 0, 0]`.
-These graphs run on libdnn — bpurt does not place buffers in L2 memory yet, and BLLM falls back
-to libdnn by itself. The 1-core build needs neither. bllm 0.13.0 needs the variable set by
-hand; later versions set it themselves when it is unset.
+Without it the runtime hands out none, and the first image fails with `L2 memory not enough ...
+user-assigned l2 memspace size: [0, 0, 0, 0]`. bllm 0.13.0 needs the variable set by hand; later
+versions set it themselves on libdnn when it is unset. The 1-core build needs neither.
 
 ## Speech: talk to Qwen3.5
 

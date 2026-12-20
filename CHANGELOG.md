@@ -14,10 +14,11 @@ All notable changes to BLLM are documented here. The format follows
   `s600/ctx4k-1core` with 1-core ones; no code change, bllm ≥ 0.13 loads them. Same 145
   elements as the S100P build: the S100 build (run on an S100P, no S100 at hand) reads text at
   NED 0.059 and formulas at 0.182 at the S100P build's speed; on an S600 both builds give the
-  same reply on all 145 (text 0.057, formulas 0.185), first token 0.17–0.25 s and decode
-  161–170 tok/s on 4 cores, 0.28–0.34 s and 143–151 tok/s on 1. The 4-core build needs
-  `HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6` set before it loads and runs on libdnn (bpurt does
-  not place buffers in L2 memory yet).
+  same reply on all 145 (text 0.057, formulas 0.185), first token 0.17–0.25 s on 4 cores and
+  0.28–0.34 s on 1, decode 143–151 tok/s on 1. The 4-core build's graphs use on-chip L2 memory:
+  with bpurt 0.3.1 they run on bpurt, nothing to set, at 189–199 tok/s in 1.79 GiB of BPU memory;
+  with bpurt 0.3.0 BLLM falls back to libdnn (162–170 tok/s, 2.01 GiB), which needs
+  `HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6` (set for you now, see Fixed).
 
 ### Fixed
 - **A multi-core graph with an L2 memory budget runs without setting anything.** leap_llm's

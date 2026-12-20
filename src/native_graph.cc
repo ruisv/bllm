@@ -123,7 +123,7 @@ uint64_t multiCoreMask(int cores) {
 // demos export 6:6:6:6 for their 4-core graphs; this does the same, before libdnn loads
 // the files, when the variable is not set. It is read when a model is loaded, not when the
 // process starts: set after the hobot libraries are up, it works (PaddleOCR-VL's 4-core
-// build on an S600). bpurt does not place buffers in L2 memory, so only libdnn needs it.
+// build on an S600). bpurt (0.3.1 on) takes L2 memory itself, so only libdnn needs it.
 constexpr const char* kL2mEnv = "HB_DNN_USER_DEFINED_L2M_SIZES";
 constexpr int kL2mBudgetMiB = 24;
 
