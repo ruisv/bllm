@@ -19,6 +19,16 @@ All notable changes to BLLM are documented here. The format follows
   `HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6` set before it loads and runs on libdnn (bpurt does
   not place buffers in L2 memory yet).
 
+### Fixed
+- **A multi-core graph with an L2 memory budget runs without setting anything.** leap_llm's
+  S600 recipes compile multi-core graphs with `max_l2m_size`, and libdnn gives them no on-chip
+  L2 memory unless `HB_DNN_USER_DEFINED_L2M_SIZES` says how much: the first run failed with
+  "L2 memory not enough" (PaddleOCR-VL's `s600/ctx4k`). BLLM now sets it before libdnn loads a
+  multi-core file, 24 MiB spread over the graph's cores (`6:6:6:6` for 4), when it is unset, and
+  says so on stderr; a value you set is left alone. Measured on an S600: PaddleOCR-VL's 4-core
+  build gives the same 145 replies as with the variable set by hand. The error a multi-core
+  graph raises no longer tells you to rebuild without `max_l2m_size`.
+
 ## [0.13.0] — 2026-12-19
 
 ### Added

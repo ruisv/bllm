@@ -151,6 +151,9 @@ class NativeVlm {
     // follow-up re-test showed it did not — that was noise, not a fix). Root cause
     // unknown; suspect an SDK/hardware-level race switching BPU graphs across
     // cores. Do not treat S600 VLM chat() as reliable until this is understood.
+    // Not seen with PaddleOCR-VL's 4-core build on system software 5.1.0 (libdnn):
+    // 145 image calls in one process, and four more processes started fresh, every
+    // reply the same as the 1-core build's and none empty.
     if (cfg_.bpu_cores > 1) {
       sched_.core_mask = (static_cast<uint64_t>(1) << cfg_.bpu_cores) - 1;
       text_->set_sched(sched_);

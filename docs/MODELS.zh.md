@@ -309,7 +309,8 @@ sudo bllm-bpu-mem bllm-paddleocr-vl-1.8/s100p/ctx4k --load      # bpurt 上 4.0 
 
 **S600 的 4 核版加载前要 `export HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6`。**它的图用了每个核 6 MiB 的
 片上 L2 内存，运行时不设就不分，第一张图就报 `L2 memory not enough`。这些图在 libdnn 上跑（bpurt 还不会
-把缓冲区放进 L2 内存，BLLM 会自动退回）。单核版两样都不需要，首字慢约 0.1 s。
+把缓冲区放进 L2 内存，BLLM 会自动退回）。单核版两样都不需要，首字慢约 0.1 s。bllm 0.13.0 要手动设
+这个变量；之后的版本在它没设时会自己设。
 
 ```python
 ocr = bllm.load("bllm-paddleocr-vl-1.8/s100p/ctx4k")

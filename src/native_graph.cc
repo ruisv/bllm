@@ -6,6 +6,7 @@
 #include <bpurt/runtime.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -96,6 +97,58 @@ std::string refusalOf(const std::vector<std::string>& files) {
       if (!g.unsupported.empty()) return refusal(files, k, g.name, joined(g.unsupported));
   }
   return {};
+}
+
+// The BPU cores a graph compiled for `cores` of them runs on: 0..cores-1, or the ones
+// BLLM_BPU_CORES names ("2,3"), for a box where core 0 is busy.
+uint64_t multiCoreMask(int cores) {
+  uint64_t mask = 0;
+  for (int i = 0; i < cores && i < 4; ++i) mask |= (1ULL << i);   // HB_UCP_BPU_CORE_i
+  if (const char* env = std::getenv("BLLM_BPU_CORES")) {
+    uint64_t m = 0;
+    for (const char* p = env; *p; ++p)
+      if (*p >= '0' && *p <= '3') m |= (1ULL << (*p - '0'));
+    if (m) mask = m;
+  }
+  return mask;
+}
+
+// ---- L2 memory for multi-core graphs ----------------------------------------
+//
+// leap_llm's S600 recipes compile a multi-core graph with an on-chip L2M budget
+// (max_l2m_size = 24 MiB, spread over the graph's cores), and libdnn gives a graph no L2
+// memory unless HB_DNN_USER_DEFINED_L2M_SIZES says how much each core gets, in MiB
+// ("6:6:6:6"). Unset, such a graph loads and then fails on its first run with "L2 memory
+// not enough ... user-assigned l2 memspace size: [0, 0, 0, 0]". D-Robotics' own S600 LLM
+// demos export 6:6:6:6 for their 4-core graphs; this does the same, before libdnn loads
+// the files, when the variable is not set. It is read when a model is loaded, not when the
+// process starts: set after the hobot libraries are up, it works (PaddleOCR-VL's 4-core
+// build on an S600). bpurt does not place buffers in L2 memory, so only libdnn needs it.
+constexpr const char* kL2mEnv = "HB_DNN_USER_DEFINED_L2M_SIZES";
+constexpr int kL2mBudgetMiB = 24;
+
+void provideL2m(const std::vector<std::string>& files) {
+  const char* set = std::getenv(kL2mEnv);
+  if (set && *set) return;
+  size_t cores = 1;
+  for (const auto& f : files) {
+    try {
+      for (const auto& g : bpurt::Model::describe(f)) cores = std::max(cores, g.cores);
+    } catch (const std::exception&) {
+      // a file bpurt cannot read is libdnn's to judge
+    }
+  }
+  if (cores < 2) return;
+  const uint64_t mask = multiCoreMask(static_cast<int>(cores));
+  int n = 0;
+  for (int i = 0; i < 4; ++i) n += static_cast<int>((mask >> i) & 1);
+  if (n == 0) return;
+  std::string v;
+  for (int i = 0; i < 4; ++i)
+    v += (i ? ":" : "") + std::to_string(((mask >> i) & 1) ? kL2mBudgetMiB / n : 0);
+  setenv(kL2mEnv, v.c_str(), 1);   // unset or empty, checked above
+  std::fprintf(stderr, "[bllm] %s: %zu-core graphs on libdnn, %s=%s\n",
+               baseName(files[0]).c_str(), cores, kL2mEnv, v.c_str());
 }
 
 // BLLM_CPU_OPS_THREADS sets the cores the CPU nodes use on either runtime; unset, bpurt
@@ -216,6 +269,7 @@ void PackedHbm::load(const std::vector<std::string>& files) {
     }
   }
   if (rt == Runtime::Dnn) {
+    provideL2m(files);
     std::vector<const char*> c;
     c.reserve(files.size());
     for (const auto& s : files) c.push_back(s.c_str());
@@ -272,20 +326,20 @@ void submitTask(hbUCPTaskHandle_t task, const BpuSched& s) {
   sched.priority = s.priority;
   sched.backend = s.core_mask;
   sched.deviceId = s.device_id;
-  // A multi-core graph fails here for a reason the raw hbDNN error does not
-  // name: the runtime cannot hand out the BPU *temporary* memory space the
-  // graph was compiled to assume. It is a compile-time budget
-  // (`max_l2m_size`), not anything about this machine's load, and it fails
-  // identically on every core pair — which is what makes it look like a
-  // hardware or driver problem when it is a build one.
+  // A multi-core graph fails here, or at the wait, for a reason the raw hbDNN
+  // error does not name: the runtime cannot hand out the on-chip L2 memory the
+  // graph was compiled to use (leap_llm's `max_l2m_size`). It fails identically on
+  // every core pair, which makes it look like a hardware or driver problem; it is
+  // HB_DNN_USER_DEFINED_L2M_SIZES, which provideL2m() sets when it is unset.
   const bool multicore = s.core_mask != HB_UCP_CORE_ANY;
   const int32_t rc = hbUCPSubmitTask(task, &sched);
   if (rc != 0 && multicore)
     throw std::runtime_error(
-        "[native] hbUCPSubmitTask failed for a multi-core graph. If the message "
-        "mentions a temporary memspace, the .hbm was compiled with a larger "
-        "`max_l2m_size` than this runtime can allocate — rebuild without it and "
-        "let the compiler choose.");
+        "[native] hbUCPSubmitTask failed for a multi-core graph. If the runtime's "
+        "message mentions L2 memory or a temporary memspace, the graph was compiled "
+        "with an on-chip L2M budget (max_l2m_size) and was given less: check "
+        "HB_DNN_USER_DEFINED_L2M_SIZES (BLLM sets 24 MiB over the graph's cores when "
+        "it is unset, e.g. 6:6:6:6 for 4 cores).");
   check(rc, "hbUCPSubmitTask");
 }
 
@@ -294,8 +348,9 @@ void waitTask(hbUCPTaskHandle_t task, const BpuSched& s) {
   const int32_t rw = hbUCPWaitTaskDone(task, 0);
   if (rw != 0 && multicore)
     throw std::runtime_error(
-        "[native] hbUCPWaitTaskDone failed for a multi-core graph — see the "
-        "note on `max_l2m_size` in submitAndWait.");
+        "[native] hbUCPWaitTaskDone failed for a multi-core graph. If the runtime's "
+        "message mentions L2 memory, check HB_DNN_USER_DEFINED_L2M_SIZES (BLLM sets "
+        "24 MiB over the graph's cores when it is unset, e.g. 6:6:6:6 for 4 cores).");
   check(rw, "hbUCPWaitTaskDone");
 }
 
@@ -382,21 +437,10 @@ void Graph::init(PackedHbm& model, const char* name) {
     // here rather than making every caller carry it — one hbm compiled at
     // core_num=4 and one at 1 then behave identically from the outside, which is
     // what the manifest's `bpu_cores` was documenting rather than enforcing.
+    // BLLM_BPU_CORES=2,3 pins which cores rather than how many (multiCoreMask).
     int cores = 1;
-    if (hbDNNGetCompileBpuCoreNum(&cores, h_) == 0 && cores > 1) {
-      uint64_t mask = 0;
-      for (int i = 0; i < cores && i < 4; ++i) mask |= (1ULL << i);   // HB_UCP_BPU_CORE_i
-      // BLLM_BPU_CORES=2,3 pins which cores rather than which how many, for a box
-      // where core 0 is busy or where the multi-core temp memspace is only
-      // configured on some of them.
-      if (const char* env = std::getenv("BLLM_BPU_CORES")) {
-        uint64_t m = 0;
-        for (const char* p2 = env; *p2; ++p2)
-          if (*p2 >= '0' && *p2 <= '3') m |= (1ULL << (*p2 - '0'));
-        if (m) mask = m;
-      }
-      sched.core_mask = mask;
-    }
+    if (hbDNNGetCompileBpuCoreNum(&cores, h_) == 0 && cores > 1)
+      sched.core_mask = multiCoreMask(cores);
 
     BLLM_NATIVE_CK(hbDNNGetInputCount(&ic, h_));
     BLLM_NATIVE_CK(hbDNNGetOutputCount(&oc, h_));

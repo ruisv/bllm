@@ -346,7 +346,8 @@ sudo bllm-bpu-mem bllm-paddleocr-vl-1.8/s100p/ctx4k --load      # 4.0 GiB on bpu
 model loads. Its graphs use 6 MiB of each core's on-chip L2 memory, and the runtime assigns none
 unless told: without it the first image fails with `L2 memory not enough`. Those graphs run on
 libdnn (bpurt does not place buffers in L2 memory yet; BLLM falls back by itself). The 1-core
-build needs neither, and is about 0.1 s slower to the first token.
+build needs neither, and is about 0.1 s slower to the first token. bllm 0.13.0 needs the
+variable set by hand; later versions set it themselves when it is unset.
 
 ```python
 ocr = bllm.load("bllm-paddleocr-vl-1.8/s100p/ctx4k")

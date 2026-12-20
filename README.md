@@ -563,6 +563,7 @@ export HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6
 它的图编译时用了每个核 6 MiB 的片上 L2 内存（地瓜自己的 S600 大模型配方也是这个预算），运行时不设就一点
 也不分，第一张图就报 `L2 memory not enough ... user-assigned l2 memspace size: [0, 0, 0, 0]`。这些图在
 libdnn 上跑：bpurt 还不会把缓冲区放进 L2 内存，BLLM 会自动退回 libdnn。单核版两样都不需要。
+bllm 0.13.0 要手动设这个变量；之后的版本在它没设时会自己设成这个值。
 
 ## 语音：说给 Qwen3.5 听
 

@@ -15,6 +15,14 @@ BLLM 的所有重要变更都记录在这里。格式遵循 [Keep a Changelog](h
   0.17–0.25 s、解码 161–170 tok/s，单核 0.28–0.34 s、143–151 tok/s。4 核版加载前要设
   `HB_DNN_USER_DEFINED_L2M_SIZES=6:6:6:6`，并且在 libdnn 上跑（bpurt 还不会把缓冲区放进 L2 内存）。
 
+### 修复
+- **带 L2 内存预算的多核图不用再设任何东西。**leap_llm 的 S600 配方编多核图时带 `max_l2m_size`，而
+  libdnn 只有在 `HB_DNN_USER_DEFINED_L2M_SIZES` 指明大小时才给图分片上 L2 内存，否则第一次运行就报
+  "L2 memory not enough"（PaddleOCR-VL 的 `s600/ctx4k` 就是这样）。现在 BLLM 在 libdnn 加载多核文件之前，
+  如果这个变量没设，就把 24 MiB 平分到图用的核上（4 核是 `6:6:6:6`），并在 stderr 上说明；你自己设的值
+  不会被改。S600 实测：PaddleOCR-VL 4 核版的 145 个回答与手动设变量时完全相同。多核图的报错也不再让人
+  去掉 `max_l2m_size` 重编。
+
 ## [0.13.0] — 2026-12-19
 
 ### 新增

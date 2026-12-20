@@ -626,7 +626,8 @@ Its graphs are compiled to use 6 MiB of each core's on-chip L2 memory (the budge
 own S600 LLM recipes use), and the runtime hands out none unless asked: without the variable the
 first image fails with `L2 memory not enough ... user-assigned l2 memspace size: [0, 0, 0, 0]`.
 These graphs run on libdnn — bpurt does not place buffers in L2 memory yet, and BLLM falls back
-to libdnn by itself. The 1-core build needs neither.
+to libdnn by itself. The 1-core build needs neither. bllm 0.13.0 needs the variable set by
+hand; later versions set it themselves when it is unset.
 
 ## Speech: talk to Qwen3.5
 
